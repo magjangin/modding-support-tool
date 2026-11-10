@@ -1,0 +1,151 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using ModdingSupportTool.Core.Detection;
+using ModdingSupportTool.Core.Reference;
+
+namespace ModdingSupportTool.Core.Isil;
+
+public static class IsilLocator
+{
+    private static readonly string[] RelativeCpp2IlPaths =
+    {
+        Path.Combine("MelonLoader", "Dependencies", "Il2CppAssemblyGenerator", "Cpp2IL", "Cpp2IL.exe"),
+        Path.Combine("Dependencies", "Il2CppAssemblyGenerator", "Cpp2IL", "Cpp2IL.exe"),
+        "Cpp2IL.exe"
+    };
+
+    /// <summary>
+    /// 게임 루트 또는 MelonLoader 폴더 등에서 Cpp2IL.exe의 실제 위치를 찾는다.
+    /// </summary>
+    public static string? FindCpp2IlExe(string? hintPath)
+    {
+        if (string.IsNullOrWhiteSpace(hintPath)) hintPath = Directory.GetCurrentDirectory();
+
+        // 1. 직접 Cpp2IL.exe 경로를 준 경우
+        if (File.Exists(hintPath) && Path.GetFileName(hintPath).Equals("Cpp2IL.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return Path.GetFullPath(hintPath);
+        }
+
+        // 2. 게임 루트 탐색
+        var game = GameLocator.Find(hintPath);
+        if (game != null)
+        {
+            foreach (var rel in RelativeCpp2IlPaths)
+            {
+                string candidate = Path.Combine(game.Root, rel);
+                if (File.Exists(candidate)) return Path.GetFullPath(candidate);
+            }
+        }
+
+        // 3. hintPath 기준 하위/상위 탐색
+        string? current = Directory.Exists(hintPath) ? hintPath : Path.GetDirectoryName(hintPath);
+        while (current != null)
+        {
+            foreach (var rel in RelativeCpp2IlPaths)
+            {
+                string candidate = Path.Combine(current, rel);
+                if (File.Exists(candidate)) return Path.GetFullPath(candidate);
+            }
+            current = Path.GetDirectoryName(current);
+        }
+
+        // 4. 환경 변수 PATH 검색
+        var pathEnv = Environment.GetEnvironmentVariable("PATH");
+        if (pathEnv != null)
+        {
+            foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string candidate = Path.Combine(dir.Trim(), "Cpp2IL.exe");
+                if (File.Exists(candidate)) return Path.GetFullPath(candidate);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// ISIL 덤프 폴더를 찾는다. IsilDump 루트 또는 하위 중 어셈블리 폴더나 .txt 파일이 있는 곳을 감지한다.
+    /// </summary>
+    public static string? FindIsilDirectory(string? hintPath, out string? problem)
+    {
+        problem = null;
+        if (string.IsNullOrWhiteSpace(hintPath)) hintPath = Directory.GetCurrentDirectory();
+
+        // 후보 디렉토리 목록 수집
+        var candidates = new List<string>();
+
+        if (Directory.Exists(hintPath))
+        {
+            candidates.Add(hintPath);
+            candidates.Add(Path.Combine(hintPath, "IsilDump"));
+            candidates.Add(Path.Combine(hintPath, "IsilDump", "IsilDump"));
+        }
+        else if (File.Exists(hintPath))
+        {
+            string? dir = Path.GetDirectoryName(hintPath);
+            if (dir != null)
+            {
+                candidates.Add(dir);
+                candidates.Add(Path.Combine(dir, "IsilDump"));
+            }
+        }
+
+        var game = GameLocator.Find(hintPath);
+        if (game != null)
+        {
+            candidates.Add(Path.Combine(game.Root, "IsilDump"));
+            candidates.Add(Path.Combine(game.Root, "IsilDump", "IsilDump"));
+            candidates.Add(Path.Combine(Directory.GetCurrentDirectory(), "Decompiled", GameLocator.ToFolderName(game.Name), "IsilDump"));
+        }
+
+        foreach (var c in candidates)
+        {
+            if (LooksLikeIsilDirectory(c, out var resolved))
+            {
+                return resolved;
+            }
+        }
+
+        problem = $"ISIL 덤프 폴더를 찾지 못했습니다: {hintPath}\n" +
+                  "- Cpp2IL로 ISIL 덤프를 먼저 생성하세요: `ModdingSupportTool dump-isil <게임경로>`\n" +
+                  "- 또는 ISIL 덤프가 있는 폴더(`IsilDump/`)를 직접 지정하세요.";
+        return null;
+    }
+
+    /// <summary>
+    /// 해당 폴더가 ISIL 덤프인지 확인한다 (.txt 파일들이 있거나 Assembly-CSharp 하위 폴더가 있는지 확인).
+    /// </summary>
+    public static bool LooksLikeIsilDirectory(string dir, out string resolved)
+    {
+        resolved = dir;
+        if (!Directory.Exists(dir)) return false;
+
+        // Cpp2IL이 output-to 하위에 IsilDump라는 동일 이름 폴더를 중첩 생성하는 경우가 있음
+        string nested = Path.Combine(dir, "IsilDump");
+        if (Directory.Exists(nested) && Directory.EnumerateFileSystemEntries(nested).Any())
+        {
+            dir = nested;
+            resolved = nested;
+        }
+
+        // 1. Assembly-CSharp 폴더가 있거나
+        if (Directory.Exists(Path.Combine(dir, "Assembly-CSharp"))) return true;
+
+        // 2. 직접 .txt 파일이 다수 존재하는지 확인
+        try
+        {
+            if (Directory.EnumerateFiles(dir, "*.txt").Any()) return true;
+            // 3. 하위 어셈블리 폴더 내에 .txt가 있는지
+            if (Directory.EnumerateDirectories(dir).Any(sub => Directory.EnumerateFiles(sub, "*.txt").Any())) return true;
+        }
+        catch
+        {
+            return false;
+        }
+
+        return false;
+    }
+}

@@ -232,6 +232,53 @@ internal static class McpTools
                 new McpProperty("overwrite", "boolean", "이미 있는 파일 덮어쓰기 (기본 false)")
             },
             Handler = (a, _) => Task.FromResult(toolkit.ModTemplate(a.Required("game_path"), a.Required("mod_name"), a.String("author"), a.String("output_dir"), a.Bool("overwrite", false)))
+        },
+        new()
+        {
+            Name = "dump_game_isil",
+            Title = "Cpp2IL ISIL 본문 덤프",
+            Description = "게임의 Cpp2IL(MelonLoader Il2Cpp 종속성)을 실행하여 게임 전체 어셈블리의 메서드 본문(ISIL 및 디스어셈블리)을 텍스트 파일들로 덤프합니다. " +
+                          "메서드 내부 로직(분기, 계산, 필드 대입)을 파악할 때 사용하세요. (약 30초 소요, IsilDump 폴더 생성)",
+            Properties = new[]
+            {
+                new McpProperty("game_path", "string", "게임 설치 폴더 또는 MelonLoader 폴더", Required: true),
+                new McpProperty("output_dir", "string", "덤프 출력 폴더 (생략 시 <게임>/IsilDump)")
+            },
+            Handler = (a, ctx) => toolkit.DumpIsilAsync(a.Required("game_path"), a.String("output_dir"), ctx.Progress, ctx.CancellationToken)
+        },
+        new()
+        {
+            Name = "inspect_isil_method",
+            Title = "메서드 ISIL 본문 및 필드 오프셋 조회",
+            Description = "Cpp2IL ISIL 덤프에서 특정 타입 또는 메서드의 본문(ISIL 코드 및 디스어셈블리)을 읽습니다. " +
+                          "cpp2il_out 더미 DLL이 감지되면 클래스의 실제 필드 오프셋(예: @0x28 invokeType) 테이블을 함께 보여주어 " +
+                          "ISIL 내 레지스터/오프셋 참조([rbx+0x28])를 바로 해독할 수 있습니다. 메서드명을 생략하면 클래스 내 메서드 목록을 요약합니다.",
+            ReadOnly = true,
+            Properties = new[]
+            {
+                new McpProperty("type", "string", "타입 이름 (예: SpecialSongManager, DBConfigHideMusic)", Required: true),
+                new McpProperty("method", "string", "메서드 이름 (생략 시 타입 내 정의된 메서드 목록 요약)"),
+                new McpProperty("isil_path", "string", "ISIL 덤프 폴더 또는 게임 경로 (생략 시 현재 작업/레퍼런스 폴더 기준 탐색)"),
+                new McpProperty("dummy_path", "string", "더미 DLL(cpp2il_out) 폴더 또는 게임 경로 (필드 오프셋 조회용)"),
+                new McpProperty("max_chars", "integer", "최대 글자 수 (기본 40000)")
+            },
+            Handler = (a, _) => Task.FromResult(toolkit.InspectIsil(a.Required("type"), a.String("method"), a.String("isil_path"), a.String("dummy_path"), a.Int("max_chars", 40000)))
+        },
+        new()
+        {
+            Name = "search_isil",
+            Title = "ISIL 덤프 전역 검색",
+            Description = "덤프된 ISIL 파일 전체에서 문자열, 호출(Call), 필드, 상수 등을 고속 검색합니다. " +
+                          "특정 함수가 어디서 호출되는지, 특정 문자열이나 매직 넘버가 어디서 쓰이는지 단번에 찾아냅니다.",
+            ReadOnly = true,
+            Properties = new[]
+            {
+                new McpProperty("query", "string", "검색할 문자열/패턴 (예: InvokeHideBms, m_RecordChangedValue, 0x182EF7BD4)", Required: true),
+                new McpProperty("type_filter", "string", "검색할 타입/클래스 필터 (예: SpecialSongManager)"),
+                new McpProperty("isil_path", "string", "ISIL 덤프 폴더 또는 게임 경로"),
+                new McpProperty("limit", "integer", "최대 검색 결과 수 (기본 30)")
+            },
+            Handler = (a, _) => Task.FromResult(toolkit.SearchIsil(a.Required("query"), a.String("isil_path"), a.String("type_filter"), a.Int("limit", 30)))
         }
     };
 }

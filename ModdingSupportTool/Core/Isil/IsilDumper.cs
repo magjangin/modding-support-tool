@@ -1,0 +1,125 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using ModdingSupportTool.Core.Detection;
+
+namespace ModdingSupportTool.Core.Isil;
+
+public sealed record IsilDumpResult(
+    bool Success,
+    string OutputDirectory,
+    string? Problem = null,
+    int FileCount = 0,
+    TimeSpan Elapsed = default);
+
+public static class IsilDumper
+{
+    public static async Task<IsilDumpResult> RunDumpAsync(
+        string gamePath,
+        string? outputDir = null,
+        Action<string>? progress = null,
+        CancellationToken ct = default)
+    {
+        var sw = Stopwatch.StartNew();
+
+        string? cpp2ilExe = IsilLocator.FindCpp2IlExe(gamePath);
+        if (cpp2ilExe == null || !File.Exists(cpp2ilExe))
+        {
+            return new IsilDumpResult(
+                false,
+                outputDir ?? "",
+                $"Cpp2IL.exe를 찾을 수 없습니다.\n" +
+                $"게임 폴더({gamePath}) 내의 MelonLoader/Dependencies/Il2CppAssemblyGenerator/Cpp2IL/Cpp2IL.exe 가 있는지 확인하거나, " +
+                $"MelonLoader로 게임을 최소 1회 실행하여 Cpp2IL 종속성을 내려받게 해주세요.");
+        }
+
+        var game = GameLocator.Find(gamePath);
+        string effectiveGameRoot = game?.Root ?? (Directory.Exists(gamePath) ? gamePath : Path.GetDirectoryName(gamePath) ?? gamePath);
+
+        if (string.IsNullOrWhiteSpace(outputDir))
+        {
+            outputDir = Path.Combine(effectiveGameRoot, "IsilDump");
+        }
+
+        Directory.CreateDirectory(outputDir);
+
+        progress?.Invoke($"[IsilDumper] Cpp2IL 실행 준비: {cpp2ilExe}");
+        progress?.Invoke($"[IsilDumper] 대상 게임: {effectiveGameRoot}");
+        progress?.Invoke($"[IsilDumper] 출력 폴더: {outputDir}");
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = cpp2ilExe,
+            Arguments = $"--game-path \"{effectiveGameRoot}\" --output-as isil --output-to \"{outputDir}\"",
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            WorkingDirectory = Path.GetDirectoryName(cpp2ilExe) ?? effectiveGameRoot
+        };
+
+        using var process = new Process { StartInfo = psi };
+
+        process.OutputDataReceived += (_, e) =>
+        {
+            if (!string.IsNullOrWhiteSpace(e.Data))
+            {
+                progress?.Invoke($"[Cpp2IL] {e.Data}");
+            }
+        };
+
+        process.ErrorDataReceived += (_, e) =>
+        {
+            if (!string.IsNullOrWhiteSpace(e.Data))
+            {
+                progress?.Invoke($"[Cpp2IL:ERR] {e.Data}");
+            }
+        };
+
+        try
+        {
+            process.Start();
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+
+            await process.WaitForExitAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            try { process.Kill(entireProcessTree: true); } catch { }
+            return new IsilDumpResult(false, outputDir, "사용자에 의해 Cpp2IL 덤프 작업이 취소되었습니다.");
+        }
+        catch (Exception ex)
+        {
+            return new IsilDumpResult(false, outputDir, $"Cpp2IL 프로세스 실행 실패: {ex.Message}");
+        }
+
+        sw.Stop();
+
+        // 덤프 결과 디렉토리 검증
+        if (IsilLocator.LooksLikeIsilDirectory(outputDir, out var resolvedDir))
+        {
+            int fileCount = 0;
+            try
+            {
+                fileCount = Directory.EnumerateFiles(resolvedDir, "*.txt", SearchOption.AllDirectories).Count();
+            }
+            catch { }
+
+            return new IsilDumpResult(
+                Success: true,
+                OutputDirectory: resolvedDir,
+                FileCount: fileCount,
+                Elapsed: sw.Elapsed);
+        }
+
+        return new IsilDumpResult(
+            Success: process.ExitCode == 0,
+            OutputDirectory: outputDir,
+            Problem: process.ExitCode != 0 ? $"Cpp2IL 종료 코드: {process.ExitCode}" : "덤프된 ISIL .txt 파일을 찾지 못했습니다.",
+            Elapsed: sw.Elapsed);
+    }
+}
