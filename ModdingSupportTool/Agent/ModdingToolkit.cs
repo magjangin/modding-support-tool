@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ModdingSupportTool.Core;
 using ModdingSupportTool.Core.Detection;
+using ModdingSupportTool.Core.Isil;
 using ModdingSupportTool.Core.Reference;
 using ModdingSupportTool.Models;
 using ModdingSupportTool.Services;
@@ -551,6 +552,43 @@ public sealed class ModdingToolkit
 
         foreach (var note in template.Notes) sb.AppendLine("- " + note);
         return new ToolResult(sb.ToString().TrimEnd());
+    }
+
+    /// <summary>Cpp2IL을 실행하여 게임 어셈블리 전체의 메서드 본문(ISIL)을 덤프한다.</summary>
+    public async Task<ToolResult> DumpIsilAsync(string gamePath, string? outputDir, Action<string>? progress, CancellationToken ct = default)
+    {
+        var result = await IsilDumper.RunDumpAsync(gamePath, outputDir, progress, ct);
+        if (!result.Success)
+        {
+            return ToolResult.Fail($"ISIL 덤프 실패:\n{result.Problem}");
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine("ISIL 덤프가 완료되었습니다.");
+        sb.AppendLine($"- 출력 폴더: {result.OutputDirectory}");
+        sb.AppendLine($"- 파일 수: {result.FileCount:N0}개");
+        sb.AppendLine($"- 소요 시간: {result.Elapsed.TotalSeconds:F1}초");
+        sb.AppendLine();
+        sb.AppendLine("다음 도구로 메서드 로직을 조회하거나 검색할 수 있습니다:");
+        sb.AppendLine($"- 메서드 본문 조회: `ModdingSupportTool isil <타입> [메서드]` 또는 MCP `inspect_isil_method`");
+        sb.AppendLine($"- 텍스트/패턴 검색: `ModdingSupportTool search-isil <검색어>` 또는 MCP `search_isil`");
+        return new ToolResult(sb.ToString().TrimEnd());
+    }
+
+    /// <summary>특정 타입의 ISIL 디스어셈블리 및 메서드 본문과 필드 오프셋 테이블을 조회한다.</summary>
+    public ToolResult InspectIsil(string typeQuery, string? method, string? isilPath, string? dummyPath, int maxChars = 40000)
+    {
+        string hint = isilPath ?? _lastReferenceDirectory ?? Directory.GetCurrentDirectory();
+        string text = IsilInspector.Inspect(hint, typeQuery, method, dummyPath, maxChars);
+        return new ToolResult(text);
+    }
+
+    /// <summary>덤프된 ISIL 파일 전체에서 텍스트 또는 패턴을 검색한다.</summary>
+    public ToolResult SearchIsil(string query, string? isilPath, string? typeFilter, int limit = 30)
+    {
+        string hint = isilPath ?? _lastReferenceDirectory ?? Directory.GetCurrentDirectory();
+        string text = IsilInspector.Search(hint, query, typeFilter, limit);
+        return new ToolResult(text);
     }
 
     // ───────────────────────────── helpers ─────────────────────────────

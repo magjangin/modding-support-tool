@@ -17,7 +17,7 @@ public static class CliRunner
     // 종료 코드: 0 성공, 1 입력/인자 오류, 2 취소, 3 덤프·도구 실패
     private const int Ok = 0, BadInput = 1, Cancelled = 2, Failed = 3;
 
-    private static readonly string[] Commands = { "dump", "outline", "detect", "refs", "search", "type", "patch", "closures", "template", "mcp", "agent", "help" };
+    private static readonly string[] Commands = { "dump", "outline", "detect", "refs", "search", "type", "patch", "closures", "template", "dump-isil", "isil", "inspect-isil", "search-isil", "mcp", "agent", "help" };
 
     public static bool IsCommand(string arg) => Commands.Contains(arg, StringComparer.OrdinalIgnoreCase);
 
@@ -52,6 +52,22 @@ public static class CliRunner
                 return Print(toolkit.Closures(rest.Positional(0) ?? "", rest.Positional(1) ?? rest.Get("method"), rest.Get("dummy"), rest.Get("ref"), rest.Get("assembly"), rest.GetInt("max-chars", 40000)));
             case "template":
                 return Print(toolkit.ModTemplate(rest.Positional(0) ?? "", rest.Positional(1) ?? rest.Get("name") ?? "", rest.Get("author"), rest.Get("out", "output"), rest.Has("force") || rest.Has("overwrite")));
+            case "dump-isil":
+                return await RunDumpIsilAsync(toolkit, rest);
+            case "isil":
+            case "inspect-isil":
+                return Print(toolkit.InspectIsil(
+                    rest.Positional(0) ?? rest.Get("type") ?? "",
+                    rest.Positional(1) ?? rest.Get("method"),
+                    rest.Get("isil", "dir", "path"),
+                    rest.Get("dummy"),
+                    rest.GetInt("max-chars", 40000)));
+            case "search-isil":
+                return Print(toolkit.SearchIsil(
+                    string.Join(" ", rest.Positionals),
+                    rest.Get("isil", "dir", "path"),
+                    rest.Get("type", "filter"),
+                    rest.GetInt("limit", 30)));
             default:
                 PrintUsage();
                 return Ok;
@@ -251,6 +267,20 @@ public static class CliRunner
         }
     }
 
+    private static async Task<int> RunDumpIsilAsync(ModdingToolkit toolkit, CliArgs args)
+    {
+        string? game = args.Positional(0) ?? args.Get("input", "game");
+        if (string.IsNullOrWhiteSpace(game))
+        {
+            Console.Error.WriteLine("게임 폴더를 지정하세요: ModdingSupportTool dump-isil <게임경로> [-o 출력폴더]");
+            return BadInput;
+        }
+
+        string? outDir = args.Positional(1) ?? args.Get("out", "output");
+        var result = await toolkit.DumpIsilAsync(game, outDir, Console.WriteLine);
+        return Print(result);
+    }
+
     private static void PrintUsage()
     {
         Console.WriteLine($"""
@@ -275,6 +305,11 @@ Modding Support Tool {AppPaths.Version} — MelonLoader 모드(DLL) 작성용 C#
   closures <타입> [메서드] [--dummy 게임폴더|DummyDll] [--assembly 이름]
                                         훅이 안 잡힐 때: 람다·클로저·코루틴의 RVA, 공유 주소(ICF), Interop 이름 (Il2Cpp)
   template <게임폴더> <모드이름> [--author 이름] [--out 폴더] [--force]   MelonLoader 모드 프로젝트 생성
+
+ISIL 본문 및 메서드 로직 분석 (Cpp2IL 연계)
+  dump-isil <게임폴더> [-o 출력폴더]       Cpp2IL을 실행해 게임 전체 메서드 본문(ISIL) 덤프
+  isil <타입> [메서드] [--dummy 폴더]      메서드 내부 ISIL/디스어셈블리 및 필드 오프셋 조회
+  search-isil <검색어> [--type 타입] [--limit N]  ISIL 덤프 전체에서 호출/필드/문자열 고속 검색
 
 AI 에이전트 연동
   mcp [--ref 덤프폴더]                    MCP 서버(stdio)로 실행 — 에이전트가 직접 띄웁니다

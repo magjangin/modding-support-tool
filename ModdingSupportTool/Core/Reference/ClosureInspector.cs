@@ -245,6 +245,30 @@ public sealed class ClosureInspector : IDisposable
         return new ClosureReport(text);
     }
 
+    /// <summary>
+    /// 타입의 모든 필드(인스턴스·정적)와 Cpp2IL/Il2CppDumper가 매긴 FieldOffset("0x...")을 돌려준다.
+    /// </summary>
+    public IReadOnlyList<(string Name, string Type, string? Offset)> GetFieldOffsets(string typeQuery, string? assemblyName = null)
+    {
+        var matches = FindTypes(typeQuery.Trim(), assemblyName);
+        if (matches.Count == 0)
+        {
+            int dot = typeQuery.LastIndexOf('.');
+            if (dot > 0) matches = FindTypes(typeQuery[..dot].Trim(), assemblyName);
+        }
+        if (matches.Count == 0) return Array.Empty<(string, string, string?)>();
+
+        var type = matches[0];
+        const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+        var fields = type.GetFields(flags);
+        var list = new List<(string Name, string Type, string? Offset)>();
+        foreach (var f in fields)
+        {
+            list.Add((f.Name, FormatType(f.FieldType), GetFieldOffset(f)));
+        }
+        return list;
+    }
+
     private List<Type> FindTypes(string query, string? assemblyName)
     {
         // Il2CppInterop 이름(Il2Cpp.Foo, Il2CppRhythmGame.Foo, Foo.__c__DisplayClass2_0)도 원래 이름과 맞도록 식별자 밖 문자를 _로 바꿔 비교한다.
