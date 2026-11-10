@@ -58,6 +58,7 @@ MelonLoader 모드(DLL) 작성용 C# 레퍼런스 생성기(Unity Mono/Il2Cpp). 
 dotnet build ModdingSupportTool/ModdingSupportTool.csproj -c Debug
 ```
 - 릴리스: `publish.bat` → `Publish/ModdingSupportTool.exe` (단일 파일, win-x64, .NET 10 런타임 필요) + `run_dump.bat`.
+  - **⚠ MCP 업데이트 주의사항**: Antigravity나 Claude Code가 열려 있으면 백그라운드 MCP 프로세스가 `Publish/ModdingSupportTool.exe` 파일을 잠그고 있어(File Lock) `publish.bat` 실행 시 덮어쓰기/삭제 오류가 발생한다. 반드시 **Antigravity와 Claude Code를 종료한 후 게시**하고, 게시가 끝나면 다시 실행해야 새 MCP 도구 목록(`dump_game_isil`, `inspect_isil_method`, `search_isil` 등)이 에이전트에 반영된다.
 - 이 도구 자체는 게임 `Mods/`에 배포하지 않는다. 도구가 만든 모드 프로젝트는 `dotnet build -c Release` 후 `<게임>/Mods/`에 DLL을 넣는다(`-p:CopyToMods=true`).
 - 에이전트 연동: `ModdingSupportTool.exe agent install` (스킬 `agent/skills` + MCP 등록).
 - git 푸시는 `origin`(GitHub)으로 한다.
