@@ -71,6 +71,12 @@
   - [`ClosureInspector.cs`](../ModdingSupportTool/Core/Reference/ClosureInspector.cs) — DummyDll(Cpp2IL/Il2CppDumper)에서 람다·클로저·코루틴의 RVA, ICF 공유 주소, Interop 이름 조회 (`closures` / `inspect_closures`)
   - [`InteropTokenMap.cs`](../ModdingSupportTool/Core/Reference/InteropTokenMap.cs) — Il2CppAssemblies 정적 생성자 IL에서 원래 메서드 토큰 → 실제 Interop 메서드 이름 (로컬 함수의 `Method_…` 개명 대응)
   - [`MelonModTemplate.cs`](../ModdingSupportTool/Core/Reference/MelonModTemplate.cs) — MelonLoader 모드 `.csproj` + `Core.cs` 생성
+- `Isil/` (Cpp2IL ISIL 메서드 본문 — `dump-isil` / `isil` / `search-isil`)
+  - [`IsilLocator.cs`](../ModdingSupportTool/Core/Isil/IsilLocator.cs) — `Cpp2IL.exe`와 ISIL 덤프 폴더(`IsilDump/IsilDump` 중첩 포함) 찾기
+  - [`IsilDumper.cs`](../ModdingSupportTool/Core/Isil/IsilDumper.cs) — Cpp2IL `--output-as isil` 실행 (종료 코드로 성공 판정)
+  - [`IsilFileIndex.cs`](../ModdingSupportTool/Core/Isil/IsilFileIndex.cs) — ISIL `.txt` 목록 색인 (검색 우선순위 정렬, 폴더별 캐시)
+  - [`IsilTextMatcher.cs`](../ModdingSupportTool/Core/Isil/IsilTextMatcher.cs) — ASCII 검색어를 UTF-8 바이트에서 바로 찾는 빠른 사전 필터
+  - [`IsilInspector.cs`](../ModdingSupportTool/Core/Isil/IsilInspector.cs) — 타입 파일 찾기, 메서드 본문 파싱, 필드 오프셋 결합, 순서 보장 병렬 검색
 
 ### 📂 `Services/`
 - [`DumpService.cs`](../ModdingSupportTool/Services/DumpService.cs) — 덤프 계획(`Plan`), 대상 DLL 결정, SignatureDumper/ilspycmd 실행, 아웃라인, `reference.json` 기록, 덤프한 내용 전달(`CaptureWrittenSources`).

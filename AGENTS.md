@@ -40,7 +40,10 @@ MelonLoader 모드(DLL) 작성용 C# 레퍼런스 생성기(Unity Mono/Il2Cpp). 
 - `closures`: `ModdingToolkit.Closures` → `ClosureInspector.FindDummyDirectory` → `ClosureInspector.Use`(폴더별 캐시) → `Inspect`(타입 찾기 → ICF 색인 → `ReportWriter`).
   - 람다 부모 메서드는 이름 규칙으로 찾는다: `<X>b__N_M`, `<X>d__N`, `<X>g__Name|N_M`, 중첩 `<<X>g__…>b__…` → `X`.
   - Interop 이름: `InteropTokenMap`(Il2CppAssemblies .cctor IL에서 토큰 → `NativeMethodInfoPtr_` 필드 → 그 필드를 읽는 메서드). 없을 때만 규칙 추정(식별자 밖 문자 `< >` → `_`, 네임스페이스 앞에 `Il2Cpp`).
-- `isil`: `ModdingToolkit.DumpIsilAsync / InspectIsil / SearchIsil` → `Core/Isil/IsilLocator` → `IsilDumper` (Cpp2IL 프로세스 호출) / `IsilInspector` (Assembly-CSharp 우선 파싱 + `ClosureInspector.GetFieldOffsets` 필드 오프셋 결합).
+- `isil`: `ModdingToolkit.DumpIsilAsync / InspectIsil / SearchIsil` → `Core/Isil/IsilLocator` → `IsilDumper` (Cpp2IL 프로세스 호출, 종료 코드로 성공 판정) / `IsilInspector` (`IsilFileIndex` 파일 색인 + `ClosureInspector.GetFieldOffsets` 필드 오프셋 결합, 결과는 `IsilReport(Text, IsError)`).
+  - 검색: `IsilFileIndex.Files`(Assembly-CSharp → firstpass → 루트 → 기타 → UnityEngine*·mscorlib) → `Partitioner`+PLINQ `AsOrdered().Take(limit+1)` → `IsilTextMatcher`(ASCII 검색어는 UTF-8 바이트에서 바로 비교, 맞는 파일만 디코딩).
+  - ISIL 폴더 생략 시: 마지막 `dump-isil` 결과 → `reference.json`의 GameRoot → 레퍼런스 폴더 → 작업 폴더.
+- MCP: `McpServer.RunAsync`가 줄마다 `Task.Run(HandleLineAsync)` — 처리기가 동기라 직접 호출하면 읽기 루프가 막힌다(아래 ⑤).
 
 ## ⑤ 시도했다가 버린 것 (Dead Ends) 및 교훈
 - **전체 덤프에 RVA·필드 오프셋·ICF 주석 붙이기** (`experiment/dummydll-offsets`, 커밋 9703453, 삭제됨): 공용 코드 경고 소음, 원래 이름이라 Interop 이름과 안 맞음. → `closures`로 대체.
@@ -49,9 +52,11 @@ MelonLoader 모드(DLL) 작성용 C# 레퍼런스 생성기(Unity Mono/Il2Cpp). 
 - **"로컬 함수는 Interop에 없다"는 판단 (틀렸음)**: `_g__` 문자열이 0건이라 없다고 봤지만, 실제로는 이름에 `|`가 있어 Il2CppInterop이 난독화된 이름으로 보고 `Method_Internal_Static_Void_Int32_PDM_0`처럼 **시그니처 기반 이름으로 바꾼 것**이었다. `_PDM`·끝 번호는 생성 시점 분석에 달려 있어 규칙으로 못 맞춘다 → 토큰 매핑으로 해결. 2026-11-09 11개 게임(Muse Dash, PLATiNA LAB, STARTRAIL, STARGAZER, Transiruby, KAMITSUBAKI, TurretGirls, Food Wagon, O2Jam, Yasha, MiSide)에서 로컬 함수 968개 전부 이름 확인, 없음 0.
 - **로컬 함수 이름 규칙 추정**: 위 이유로 거의 항상 틀린다. Il2CppAssemblies 없이 조회하면 `⚠ 추정` 경고를 붙인다.
 - 참고로 람다(`<X>b__N`)는 규칙 추정이 거의 맞는다: 같은 11개 게임 람다 16,593개 중 16,590개 일치. 다른 3개는 같은 타입 안 이름 충돌로 Il2CppInterop이 시그니처를 덧붙인 경우(`_GetValue_b__5_0_Private_Void_IValue_0`). 람다는 `<>c`·`<>c__DisplayClass` 말고 소유 타입에 직접 생기는 것(`this`만 캡처)도 약 18%라 출력 범위를 두 가지로 줄이지 않는다. 람다 조회가 실제 모딩에서 얼마나 쓸모 있는지는 아직 판단 전.
-- **"로컬 함수는 Interop에 없다"는 판단 (틀렸음)**: `_g__` 문자열이 0건이라 없다고 봤지만, 실제로는 이름에 `|`가 있어 Il2CppInterop이 난독화된 이름으로 보고 `Method_Internal_Static_Void_Int32_PDM_0`처럼 **시그니처 기반 이름으로 바꾼 것**이었다. `_PDM`·끝 번호는 생성 시점 분석에 달려 있어 규칙으로 못 맞춘다 → 토큰 매핑으로 해결. 2026-11-09 11개 게임(Muse Dash, PLATiNA LAB, STARTRAIL, STARGAZER, Transiruby, KAMITSUBAKI, TurretGirls, Food Wagon, O2Jam, Yasha, MiSide)에서 로컬 함수 968개 전부 이름 확인, 없음 0.
-- **로컬 함수 이름 규칙 추정**: 위 이유로 거의 항상 틀린다. Il2CppAssemblies 없이 조회하면 `⚠ 추정` 경고를 붙인다.
-- 참고로 람다(`<X>b__N`)는 규칙 추정이 거의 맞는다: 같은 11개 게임 람다 16,593개 중 16,590개 일치. 다른 3개는 같은 타입 안 이름 충돌로 Il2CppInterop이 시그니처를 덧붙인 경우(`_GetValue_b__5_0_Private_Void_IValue_0`). 람다는 `<>c`·`<>c__DisplayClass` 말고 소유 타입에 직접 생기는 것(`this`만 캡처)도 약 18%라 출력 범위를 두 가지로 줄이지 않는다. 람다 조회가 실제 모딩에서 얼마나 쓸모 있는지는 아직 판단 전.
+- **ISIL 검색을 `Parallel.ForEach` + `ConcurrentBag` + `state.Stop()`으로 limit에서 끊기** (2026-11-15 교체): 먼저 끝난 스레드 순으로 잘려 같은 검색어도 실행마다 결과가 달랐다(`search-isil call --limit 200` 출력 크기 30,501 ↔ 26,054). "총 N건"도 실제 총수가 아니었다. → PLINQ `AsOrdered` + `Take(limit+1)`.
+- **ISIL 타입 파일을 찾을 때마다 폴더 전체 재귀 탐색** (최대 4회, 1만 5천 파일): → 한 번 만든 `IsilFileIndex` 재사용. 단 CLI는 매번 새 프로세스라 색인 비용이 커서, 단순 이름은 `Assembly-CSharp` 하위만 먼저 본다(이걸 빼면 `isil StageBattleComponent`가 약 0.25→0.4초로 느려졌다).
+- **MCP 도구 처리기를 읽기 루프에서 직접 await** (주석은 "동시에 처리한다"였지만 처리기가 `Task.FromResult(동기 호출)`이라 실제로는 직렬): 긴 `search_isil`·`inspect_closures` 동안 `ping`·`notifications/cancelled`를 못 받았다. → `Task.Run`.
+- **`IsilLocator`가 `Assembly-CSharp` 폴더만 보고 ISIL로 판정**: C# 레퍼런스 덤프 폴더(`Decompiled/Assembly-CSharp/*.cs`)를 ISIL로 오인해 엉뚱한 "타입 없음"을 냈다. → 그 안에 `.txt`가 있어야 ISIL.
+- **`IsilDumper`가 출력 폴더만 보고 성공 판정**: Cpp2IL이 실패해도 예전 덤프가 남아 있으면 성공으로 보고했다. → 종료 코드 먼저.
 
 ## ⑥ 빌드와 배포
 ```bash

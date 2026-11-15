@@ -38,8 +38,8 @@ MCP 도구(`modding-support-tool` 서버)가 보이면 그것을 쓴다. 안 보
 | Harmony 패치 | `generate_harmony_patch(type, method)` | `patch <타입> <메서드> --ref <출력>` |
 | 람다·코루틴 주소 (Il2Cpp) | `inspect_closures(type, method)` | `closures <타입> <메서드> --dummy <게임폴더>` |
 | ISIL 본문 덤프 (Il2Cpp 로직) | `dump_game_isil(game_path)` | `dump-isil <게임폴더> [-o <출력>]` |
-| 메서드 ISIL·오프셋 읽기 | `inspect_isil_method(type, method)` | `isil <타입> [메서드] [--dummy <게임폴더>]` |
-| ISIL 전역 검색 | `search_isil(query, type_filter)` | `search-isil <검색어> [--type <타입>]` |
+| 메서드 ISIL·오프셋 읽기 | `inspect_isil_method(type, method)` | `isil <타입> [메서드] [--isil <게임폴더>]` |
+| ISIL 전역 검색 (대소문자 무시·정규식 아님) | `search_isil(query, type_filter)` | `search-isil <검색어> [--type <타입>] [--limit N]` |
 | 모드 프로젝트 | `generate_melon_mod_project(game_path, mod_name, output_dir)` | `template <게임폴더> <모드이름> --out <폴더>` |
 
 CLI 명령 예와 출력 해석: [references/workflow.md](references/workflow.md)
