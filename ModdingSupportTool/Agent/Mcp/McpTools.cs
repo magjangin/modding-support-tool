@@ -258,7 +258,7 @@ internal static class McpTools
             {
                 new McpProperty("type", "string", "타입 이름 (예: SpecialSongManager, DBConfigHideMusic)", Required: true),
                 new McpProperty("method", "string", "메서드 이름 (생략 시 타입 내 정의된 메서드 목록 요약)"),
-                new McpProperty("isil_path", "string", "ISIL 덤프 폴더 또는 게임 경로 (생략 시 현재 작업/레퍼런스 폴더 기준 탐색)"),
+                new McpProperty("isil_path", "string", "ISIL 덤프 폴더 또는 게임 경로 (생략 시 마지막 ISIL 덤프 → 레퍼런스의 게임 루트 순으로 탐색)"),
                 new McpProperty("dummy_path", "string", "더미 DLL(cpp2il_out) 폴더 또는 게임 경로 (필드 오프셋 조회용)"),
                 new McpProperty("max_chars", "integer", "최대 글자 수 (기본 40000)")
             },
@@ -268,17 +268,18 @@ internal static class McpTools
         {
             Name = "search_isil",
             Title = "ISIL 덤프 전역 검색",
-            Description = "덤프된 ISIL 파일 전체에서 문자열, 호출(Call), 필드, 상수 등을 고속 검색합니다. " +
-                          "특정 함수가 어디서 호출되는지, 특정 문자열이나 매직 넘버가 어디서 쓰이는지 단번에 찾아냅니다.",
+            Description = "덤프된 ISIL 파일 전체에서 문자열, 호출(Call), 필드, 상수 등을 대소문자 구분 없이 검색합니다(정규식 아님). " +
+                          "특정 함수가 어디서 호출되는지, 특정 문자열이나 매직 넘버가 어디서 쓰이는지 찾습니다. " +
+                          "결과는 게임 코드(Assembly-CSharp) 먼저, 파일·줄 순서로 항상 같게 나오며 type_filter가 없으면 UnityEngine*·mscorlib은 건너뜁니다.",
             ReadOnly = true,
             Properties = new[]
             {
                 new McpProperty("query", "string", "검색할 문자열/패턴 (예: InvokeHideBms, m_RecordChangedValue, 0x182EF7BD4)", Required: true),
                 new McpProperty("type_filter", "string", "검색할 타입/클래스 필터 (예: SpecialSongManager)"),
-                new McpProperty("isil_path", "string", "ISIL 덤프 폴더 또는 게임 경로"),
-                new McpProperty("limit", "integer", "최대 검색 결과 수 (기본 30)")
+                new McpProperty("isil_path", "string", "ISIL 덤프 폴더 또는 게임 경로 (생략 시 마지막 ISIL 덤프 → 레퍼런스의 게임 루트 순으로 탐색)"),
+                new McpProperty("limit", "integer", "최대 검색 결과 수 (기본 30, 최대 500)")
             },
-            Handler = (a, _) => Task.FromResult(toolkit.SearchIsil(a.Required("query"), a.String("isil_path"), a.String("type_filter"), a.Int("limit", 30)))
+            Handler = (a, ctx) => Task.FromResult(toolkit.SearchIsil(a.Required("query"), a.String("isil_path"), a.String("type_filter"), a.Int("limit", 30), ctx.CancellationToken))
         }
     };
 }

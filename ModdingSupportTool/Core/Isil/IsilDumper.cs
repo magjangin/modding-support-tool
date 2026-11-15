@@ -89,7 +89,8 @@ public static class IsilDumper
         }
         catch (OperationCanceledException)
         {
-            try { process.Kill(entireProcessTree: true); } catch { }
+            try { process.Kill(entireProcessTree: true); }
+            catch (Exception) { /* 이미 종료됨 */ }
             return new IsilDumpResult(false, outputDir, "사용자에 의해 Cpp2IL 덤프 작업이 취소되었습니다.");
         }
         catch (Exception ex)
@@ -99,27 +100,28 @@ public static class IsilDumper
 
         sw.Stop();
 
-        // 덤프 결과 디렉토리 검증
-        if (IsilLocator.LooksLikeIsilDirectory(outputDir, out var resolvedDir))
+        // 종료 코드를 먼저 본다. 실패했는데 예전 덤프가 폴더에 남아 있으면 성공으로 잘못 보고하던 문제를 막는다.
+        if (process.ExitCode != 0)
         {
-            int fileCount = 0;
-            try
-            {
-                fileCount = Directory.EnumerateFiles(resolvedDir, "*.txt", SearchOption.AllDirectories).Count();
-            }
-            catch { }
-
-            return new IsilDumpResult(
-                Success: true,
-                OutputDirectory: resolvedDir,
-                FileCount: fileCount,
-                Elapsed: sw.Elapsed);
+            return new IsilDumpResult(false, outputDir, $"Cpp2IL 종료 코드: {process.ExitCode} (위 [Cpp2IL] 로그를 확인하세요)", Elapsed: sw.Elapsed);
         }
 
-        return new IsilDumpResult(
-            Success: process.ExitCode == 0,
-            OutputDirectory: outputDir,
-            Problem: process.ExitCode != 0 ? $"Cpp2IL 종료 코드: {process.ExitCode}" : "덤프된 ISIL .txt 파일을 찾지 못했습니다.",
-            Elapsed: sw.Elapsed);
+        if (!IsilLocator.LooksLikeIsilDirectory(outputDir, out var resolvedDir))
+        {
+            return new IsilDumpResult(false, outputDir, "Cpp2IL은 정상 종료했지만 덤프된 ISIL .txt 파일을 찾지 못했습니다.", Elapsed: sw.Elapsed);
+        }
+
+        IsilFileIndex.Invalidate(resolvedDir);
+        int fileCount = 0;
+        try
+        {
+            fileCount = IsilFileIndex.Get(resolvedDir).Files.Count;
+        }
+        catch (Exception)
+        {
+            // 파일 수는 보고용이라 세지 못해도 덤프 자체는 성공이다.
+        }
+
+        return new IsilDumpResult(true, resolvedDir, FileCount: fileCount, Elapsed: sw.Elapsed);
     }
 }

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using ModdingSupportTool.Core.Detection;
-using ModdingSupportTool.Core.Reference;
 
 namespace ModdingSupportTool.Core.Isil;
 
@@ -98,7 +97,7 @@ public static class IsilLocator
         {
             candidates.Add(Path.Combine(game.Root, "IsilDump"));
             candidates.Add(Path.Combine(game.Root, "IsilDump", "IsilDump"));
-            candidates.Add(Path.Combine(Directory.GetCurrentDirectory(), "Decompiled", GameLocator.ToFolderName(game.Name), "IsilDump"));
+            candidates.Add(Path.Combine(AppPaths.DefaultOutputDirectory, GameLocator.ToFolderName(game.Name), "IsilDump"));
         }
 
         foreach (var c in candidates)
@@ -131,19 +130,20 @@ public static class IsilLocator
             resolved = nested;
         }
 
-        // 1. Assembly-CSharp 폴더가 있거나
-        if (Directory.Exists(Path.Combine(dir, "Assembly-CSharp"))) return true;
-
-        // 2. 직접 .txt 파일이 다수 존재하는지 확인
         try
         {
+            // 1. Assembly-CSharp 폴더 안에 .txt가 있거나 (C# 레퍼런스 덤프 폴더도 Assembly-CSharp 하위 폴더가 있어서 폴더만 보면 오인한다)
+            string assemblyCSharp = Path.Combine(dir, "Assembly-CSharp");
+            if (Directory.Exists(assemblyCSharp) && Directory.EnumerateFiles(assemblyCSharp, "*.txt", SearchOption.AllDirectories).Any()) return true;
+
+            // 2. 직접 .txt 파일이 존재하는지 확인
             if (Directory.EnumerateFiles(dir, "*.txt").Any()) return true;
             // 3. 하위 어셈블리 폴더 내에 .txt가 있는지
             if (Directory.EnumerateDirectories(dir).Any(sub => Directory.EnumerateFiles(sub, "*.txt").Any())) return true;
         }
-        catch
+        catch (Exception)
         {
-            return false;
+            return false; // 접근할 수 없는 폴더
         }
 
         return false;

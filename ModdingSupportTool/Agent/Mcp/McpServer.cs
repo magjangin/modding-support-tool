@@ -28,7 +28,8 @@ public sealed class McpServer
         "Unity(Mono/Il2Cpp) 게임용 MelonLoader 모드 DLL을 만들 때 쓰는 C# 레퍼런스 도구입니다.\n" +
         "순서: detect_unity_backend → dump_game_reference → search_reference / read_reference_type → generate_harmony_patch → generate_melon_mod_project.\n" +
         "덤프 폴더 전체를 직접 읽지 말고 search_reference로 필요한 선언만 찾으세요(토큰 절약).\n" +
-        "범위 밖: Unreal Engine은 UE4SS, 네이티브 바이너리·Il2Cpp 메서드 본문은 Ghidra/IDA/Cpp2IL 같은 다른 도구를 쓰세요.";
+        "Il2Cpp에서 훅이 안 잡히면 inspect_closures(람다·코루틴 RVA·ICF·Interop 이름), 메서드 로직(분기·필드 대입)은 dump_game_isil → search_isil / inspect_isil_method.\n" +
+        "범위 밖: Unreal Engine은 UE4SS, 네이티브 완전 디컴파일(C 의사코드)은 Ghidra/IDA 같은 다른 도구를 쓰세요.";
 
     private readonly Stream _input;
     private readonly Stream _output;
@@ -59,8 +60,10 @@ public sealed class McpServer
             if (line == null) break; // 클라이언트가 stdin을 닫으면 종료
             if (string.IsNullOrWhiteSpace(line)) continue;
 
+            // 긴 작업 중에도 ping/cancel을 받을 수 있게 스레드 풀에서 처리한다.
+            // (대부분의 도구 처리기는 동기 코드라, 그냥 호출하면 끝날 때까지 이 읽기 루프가 멈춰 취소 알림도 못 받았다)
             pending.RemoveAll(t => t.IsCompleted);
-            pending.Add(HandleLineAsync(line, ct)); // 긴 덤프 중에도 ping/cancel을 받을 수 있게 동시에 처리한다
+            pending.Add(Task.Run(() => HandleLineAsync(line, ct), CancellationToken.None));
         }
 
         await Task.WhenAll(pending);

@@ -37,12 +37,14 @@ public sealed class ModdingToolkit
 {
     public const string ScopeNotice =
         "이 도구는 Unity(Mono/Il2Cpp) 게임에서 MelonLoader로 주입할 모드 DLL을 만들 때 참고할 C# 레퍼런스를 만듭니다. " +
-        "Unreal Engine 게임은 UE4SS, 네이티브 바이너리 분석은 Ghidra/IDA, Il2Cpp 메서드 본문(네이티브 로직)은 Cpp2IL/Il2CppDumper+Ghidra 같은 다른 도구를 쓰세요.";
+        "Il2Cpp 메서드 본문(로직)은 dump-isil/isil/search-isil(Cpp2IL ISIL)로 읽을 수 있습니다. " +
+        "Unreal Engine 게임은 UE4SS, 네이티브 완전 디컴파일(C 의사코드)은 Ghidra/IDA 같은 다른 도구를 쓰세요.";
 
     private const string ReferenceEnvironmentVariable = "MST_REFERENCE_DIR";
 
     private readonly DumpService _dumpService = new();
     private string? _lastReferenceDirectory;
+    private string? _lastIsilDirectory;
 
     /// <summary>mcp --ref 로 지정한 기본 레퍼런스 폴더</summary>
     public string? DefaultReferenceDirectory { get; set; }
@@ -460,10 +462,12 @@ public sealed class ModdingToolkit
             if (index?.Types.Count == 0) index = null;
         }
 
-        Func<string, string?, InteropLookup>? lookup = index == null ? null : (display, member) =>
+        // 중첩 표시 이름(Outer.__c__DisplayClass2_0)이 제네릭 인자를 빼고 정확히 같은 타입이 하나일 때만 확인된 것으로 본다.
+        // 보고서 한 번에 멤버마다 조회하므로 전체 타입을 매번 훑지 않게 한 번만 묶어 둔다.
+        var byDisplay = index?.Types.ToLookup(t => ReferenceIndex.StripGenericArguments(t.DisplayName), StringComparer.Ordinal);
+        Func<string, string?, InteropLookup>? lookup = byDisplay == null ? null : (display, member) =>
         {
-            // 중첩 표시 이름(Outer.__c__DisplayClass2_0)이 제네릭 인자를 빼고 정확히 같은 타입이 하나일 때만 확인된 것으로 본다.
-            var hits = index.Types.Where(t => string.Equals(StripGenerics(t.DisplayName), display, StringComparison.Ordinal)).ToList();
+            var hits = byDisplay[display].Take(2).ToList();
             if (hits.Count != 1) return new InteropLookup(null, false);
             var type = hits[0];
             if (member == null) return new InteropLookup(type.FullName, true);
@@ -482,17 +486,6 @@ public sealed class ModdingToolkit
         {
             return ToolResult.Fail($"DummyDll을 읽지 못했습니다: {dummyDir}\n{ex.Message}");
         }
-    }
-
-    private static string StripGenerics(string name)
-    {
-        string previous;
-        do
-        {
-            previous = name;
-            name = System.Text.RegularExpressions.Regex.Replace(name, "<[^<>]*>", "");
-        } while (name != previous);
-        return name;
     }
 
     // 마지막 덤프·--ref·환경 변수·기본 출력 폴더의 게임별 레퍼런스 중 reference.json의 게임 루트가 같은 것을 찾는다.
@@ -557,11 +550,13 @@ public sealed class ModdingToolkit
     /// <summary>Cpp2IL을 실행하여 게임 어셈블리 전체의 메서드 본문(ISIL)을 덤프한다.</summary>
     public async Task<ToolResult> DumpIsilAsync(string gamePath, string? outputDir, Action<string>? progress, CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(gamePath)) return ToolResult.Fail("game_path가 비어 있습니다.");
         var result = await IsilDumper.RunDumpAsync(gamePath, outputDir, progress, ct);
         if (!result.Success)
         {
             return ToolResult.Fail($"ISIL 덤프 실패:\n{result.Problem}");
         }
+        _lastIsilDirectory = result.OutputDirectory;
 
         var sb = new StringBuilder();
         sb.AppendLine("ISIL 덤프가 완료되었습니다.");
@@ -578,17 +573,31 @@ public sealed class ModdingToolkit
     /// <summary>특정 타입의 ISIL 디스어셈블리 및 메서드 본문과 필드 오프셋 테이블을 조회한다.</summary>
     public ToolResult InspectIsil(string typeQuery, string? method, string? isilPath, string? dummyPath, int maxChars = 40000)
     {
-        string hint = isilPath ?? _lastReferenceDirectory ?? Directory.GetCurrentDirectory();
-        string text = IsilInspector.Inspect(hint, typeQuery, method, dummyPath, maxChars);
-        return new ToolResult(text);
+        if (string.IsNullOrWhiteSpace(typeQuery)) return ToolResult.Fail("type이 비어 있습니다.");
+        var report = IsilInspector.Inspect(IsilHint(isilPath), typeQuery, method, dummyPath, maxChars);
+        return new ToolResult(report.Text, report.IsError);
     }
 
-    /// <summary>덤프된 ISIL 파일 전체에서 텍스트 또는 패턴을 검색한다.</summary>
-    public ToolResult SearchIsil(string query, string? isilPath, string? typeFilter, int limit = 30)
+    /// <summary>덤프된 ISIL 파일 전체에서 텍스트를 검색한다.</summary>
+    public ToolResult SearchIsil(string query, string? isilPath, string? typeFilter, int limit = 30, CancellationToken ct = default)
     {
-        string hint = isilPath ?? _lastReferenceDirectory ?? Directory.GetCurrentDirectory();
-        string text = IsilInspector.Search(hint, query, typeFilter, limit);
-        return new ToolResult(text);
+        if (string.IsNullOrWhiteSpace(query)) return ToolResult.Fail("query가 비어 있습니다.");
+        var report = IsilInspector.Search(IsilHint(isilPath), query, typeFilter, limit, ct);
+        return new ToolResult(report.Text, report.IsError);
+    }
+
+    // ISIL 폴더를 지정하지 않았으면 마지막 ISIL 덤프 → 현재 레퍼런스(reference.json)의 게임 루트 → 작업 폴더 순으로 찾는다.
+    // (예전에는 레퍼런스 폴더 자체를 넘겨서, Decompiled/<게임> 아래에 IsilDump가 없으면 게임 폴더를 찾지 못했다)
+    private string IsilHint(string? isilPath)
+    {
+        if (!string.IsNullOrWhiteSpace(isilPath)) return isilPath;
+        if (_lastIsilDirectory != null && Directory.Exists(_lastIsilDirectory)) return _lastIsilDirectory;
+
+        string? refDir = ResolveReferenceDirectory(null, out _);
+        string? gameRoot = refDir != null ? ReferenceManifest.Load(ReferenceIndex.NormalizeRoot(refDir))?.GameRoot : null;
+        if (!string.IsNullOrWhiteSpace(gameRoot) && Directory.Exists(gameRoot)) return gameRoot;
+
+        return refDir ?? Directory.GetCurrentDirectory();
     }
 
     // ───────────────────────────── helpers ─────────────────────────────
