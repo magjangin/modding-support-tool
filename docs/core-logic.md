@@ -228,7 +228,7 @@ Il2Cpp면 인라인·Transpiler 불가·`TryCast` 같은 주의점을, Mono면 `
 
 - **프로토콜 협상**: 클라이언트가 요청한 버전이 지원 목록(`2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`)에 있으면 그대로, 아니면 최신 버전으로 응답
 - 메서드: `initialize`, `ping`, `tools/list`, `tools/call`, `notifications/cancelled`, 빈 `resources/list`·`prompts/list`
-- **동시 처리**: 요청마다 Task로 처리해서 긴 덤프 중에도 `ping`/취소를 받습니다. 응답 쓰기는 `SemaphoreSlim`으로 직렬화
+- **동시 처리**: 줄마다 `Task.Run`으로 스레드 풀에서 처리해서 긴 작업 중에도 `ping`/취소를 받습니다. 도구 처리기 대부분이 동기 코드라 그냥 호출하면 읽기 루프가 멈춥니다(예전 버그: `search_isil`이 도는 동안 `ping`이 끝날 때까지 대기). 응답 쓰기는 `SemaphoreSlim`으로 직렬화
 - **취소**: `notifications/cancelled`의 `requestId`로 해당 호출의 `CancellationTokenSource`를 취소
 - **진행률**: `_meta.progressToken`이 있으면 덤프 로그를 `notifications/progress`로 보냄(300ms 간격 제한)
 - **stdout 보호**: MCP 모드에선 콘솔을 붙이지 않고, `Console.Out`을 stderr로 돌려 프로토콜 외 출력이 섞이지 않게 합니다
@@ -280,3 +280,14 @@ Il2Cpp면 인라인·Transpiler 불가·`TryCast` 같은 주의점을, Mono면 `
 | 덤프 직후 색인 | (파일 재읽기 시 4.0초) | **0.18초** (메모리) |
 | 색인 후 검색 / 선언 읽기 | — | 3~40ms / 6~26ms |
 | CLI `search` 1회 (새 프로세스, 색인 포함) | — | 약 0.85초 |
+| CLI `search-isil` 전체 훑기 (Muse Dash ISIL 15,123파일·343MB, Debug, 캐시 데워진 상태) | 0.84초 · 실행마다 결과 다름 | **0.52초 · 결과 고정** |
+| CLI `isil` 중첩 타입 (`SpecialSongManager.HideBmsInfo`) | 0.50초 | **0.35초** |
+
+## 13. ISIL 조회 (`Core/Isil/`)
+
+- **파일 색인** (`IsilFileIndex`): ISIL 폴더의 `.txt`를 한 번만 훑어 `Assembly-CSharp` → `Assembly-CSharp-*` → 루트 파일 → 기타 → `UnityEngine*`·`mscorlib` 순으로 정렬합니다. 폴더 수정 시각이 같으면 캐시를 씁니다(MCP). 예전에는 타입 하나를 찾을 때 폴더 전체 재귀 탐색을 최대 4번 했습니다. 단순 이름은 색인 없이 `Assembly-CSharp` 하위만 먼저 봐서 CLI(매번 새 프로세스)도 느려지지 않습니다.
+- **타입 찾기 순서**: 파일 이름 일치 → 네임스페이스 경로(`FormulaBase.StageBattleComponent` → `FormulaBase/StageBattleComponent.txt`) → 중첩(`Outer.Inner` → `Outer_NestedType_Inner`) → 끝 이름이 같은 가장 짧은 파일.
+- **검색** (`IsilInspector.Search`): `Partitioner` + PLINQ `AsOrdered().Take(limit+1)`로 병렬이면서 결과 순서가 고정됩니다. 예전 `Parallel.ForEach` + `ConcurrentBag`은 먼저 끝난 스레드 순으로 잘라 실행마다 결과가 달랐고, "총 N건"도 실제 총수가 아니었습니다. 지금은 `limit+1`개까지만 모아 "더 있음"만 알립니다.
+- **바이트 사전 필터** (`IsilTextMatcher`): 검색어가 ASCII면 파일을 UTF-16으로 디코딩하지 않고 UTF-8 바이트에서 첫 글자(대·소문자)를 `IndexOfAny`로 건너뛰며 `Ascii.EqualsIgnoreCase`로 비교합니다. 맞는 파일만 디코딩해 줄 단위로 봅니다.
+- **실패 보고**: `IsilReport.IsError`로 폴더 없음·타입/메서드 없음을 CLI 종료 코드 3, MCP `isError: true`로 알립니다. `IsilLocator.LooksLikeIsilDirectory`는 `Assembly-CSharp` 폴더 안에 `.txt`가 있어야 ISIL로 봅니다(C# 레퍼런스 덤프 폴더를 ISIL로 오인하던 문제).
+- **Cpp2IL 덤프** (`IsilDumper`): 종료 코드가 0이 아니면 실패입니다. 예전에는 실패해도 이전 덤프가 남아 있으면 성공으로 보고했습니다.

@@ -77,11 +77,26 @@ ModdingSupportTool.exe template "H:\muse dash hwa" "MyFirstMod" --author "me" --
 
 `--dummy`에는 게임 폴더를 넣는 것을 권장합니다. MelonLoader가 만든 `MelonLoader/Dependencies/Il2CppAssemblyGenerator/Cpp2IL/cpp2il_out`을 찾고, 옆의 `MelonLoader/Il2CppAssemblies`에서 메서드 토큰으로 실제 Interop 이름을 확정합니다(`Il2CppAssemblies에서 확인`). Il2CppDumper 출력의 `DummyDll` 폴더만 넣으면 이름은 규칙 추정이며, 로컬 함수에는 `⚠ 추정` 경고가 붙습니다(실제 이름과 거의 다름). 이때 같은 게임의 덤프(`--ref`, 생략하면 `reference.json`의 게임 루트가 같은 덤프)가 있으면 람다 이름은 확인됩니다.
 
+### 메서드 로직을 읽을 때: `dump-isil` / `isil` / `search-isil` (Il2Cpp)
+Il2Cpp 기본 덤프에는 메서드 본문이 없습니다. 분기·계산·필드 대입을 봐야 할 때 MelonLoader가 받아 둔 Cpp2IL로 ISIL 텍스트를 덤프해 읽습니다.
+
+```powershell
+ModdingSupportTool.exe dump-isil "H:\muse dash hwa"                                # <게임>/IsilDump 생성 (약 30초)
+ModdingSupportTool.exe isil "StageBattleComponent" --isil "H:\muse dash hwa"       # 메서드 목록 + 필드 오프셋
+ModdingSupportTool.exe isil "StageBattleComponent" "GameStart" --isil "H:\muse dash hwa"
+ModdingSupportTool.exe isil "SpecialSongManager.HideBmsInfo" --isil "H:\muse dash hwa" # 중첩 타입 (파일은 Outer_NestedType_Inner.txt)
+ModdingSupportTool.exe search-isil "InvokeHideBms" --type "SpecialSongManager" --isil "H:\muse dash hwa"
+```
+
+- `isil`은 필드 오프셋 표(`@0x28 invokeType`)를 함께 보여 주므로 ISIL의 `[rbx+0x28]` 같은 참조를 바로 읽을 수 있습니다. 메서드 이름이 정확히 같은 것이 있으면 그것만, 없으면 시그니처에 그 글자가 든 것을 보여 줍니다.
+- `search-isil`은 대소문자를 구분하지 않는 단순 문자열 검색(정규식 아님)입니다. 결과는 게임 코드(Assembly-CSharp) 먼저, 파일·줄 순서로 **항상 같게** 나오고, `--type`이 없으면 UnityEngine*·mscorlib은 건너뜁니다. 기본 30건, `--limit`으로 최대 500건.
+- `--isil`을 생략하면 같은 프로세스(MCP)의 마지막 `dump-isil` 결과 → 레퍼런스(`reference.json`)의 게임 루트 순으로 찾습니다.
+
 ### 종료 코드
 - `0`: 성공
 - `1`: 입력/인자 오류 (경로 없음, 기본 경로 없음, 알 수 없는 옵션 값)
 - `2`: 사용자 취소 (`Ctrl + C`)
-- `3`: 덤프·도구 실패 (대상 어셈블리를 하나도 못 덤프했거나 일부 실패, `type`/`patch`의 타입·멤버를 찾지 못함 등. 검색 결과 0건은 실패가 아님)
+- `3`: 덤프·도구 실패 (대상 어셈블리를 하나도 못 덤프했거나 일부 실패, `type`/`patch`/`isil`의 타입·멤버를 찾지 못함, ISIL 폴더 없음, Cpp2IL 비정상 종료 등. 검색 결과 0건은 실패가 아님)
   - 예: `ilspycmd` 미설치, Il2Cpp 게임인데 `MelonLoader/Il2CppAssemblies`가 아직 없음
 
 출력이 파이프/파일로 리디렉션되면 그대로 그쪽으로 나갑니다. (에이전트가 실행해도 출력을 받을 수 있음)
