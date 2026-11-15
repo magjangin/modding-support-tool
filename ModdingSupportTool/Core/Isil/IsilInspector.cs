@@ -4,9 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
-using System.Threading.Tasks;
 using ModdingSupportTool.Core.Reference;
 
 namespace ModdingSupportTool.Core.Isil;
@@ -18,13 +16,21 @@ public sealed record IsilMethodInfo(
     int EndLine,
     string Body);
 
+/// <summary>ISIL 조회 결과. IsError면 CLI 종료 코드·MCP isError로 실패를 알린다.</summary>
+public sealed record IsilReport(string Text, bool IsError = false);
+
 public static class IsilInspector
 {
+    private const string MethodMarker = "Method: ";
+    private const string NestedTypeMarker = "_NestedType_";
+    private const int MethodListPreview = 30;
+    private const int MaxSearchLimit = 500;
+
     /// <summary>
     /// ISIL 덤프 폴더에서 타입 하나 또는 특정 메서드의 본문(ISIL + Disassembly)을 읽고,
     /// 더미 어셈블리가 있으면 필드 오프셋 테이블도 함께 붙여서 돌려준다.
     /// </summary>
-    public static string Inspect(
+    public static IsilReport Inspect(
         string isilHint,
         string typeQuery,
         string? methodName = null,
@@ -32,19 +38,19 @@ public static class IsilInspector
         int maxChars = 40000)
     {
         string? isilDir = IsilLocator.FindIsilDirectory(isilHint, out var isilProblem);
-        if (isilDir == null) return isilProblem ?? "ISIL 덤프 폴더를 찾지 못했습니다.";
+        if (isilDir == null) return new IsilReport(isilProblem ?? "ISIL 덤프 폴더를 찾지 못했습니다.", true);
+        if (string.IsNullOrWhiteSpace(typeQuery)) return new IsilReport("type이 비어 있습니다.", true);
 
         string cleanQuery = CleanTypeName(typeQuery);
-        var file = FindTypeFile(isilDir, cleanQuery);
+        string? file = FindTypeFile(isilDir, cleanQuery);
         if (file == null)
         {
-            return $"'{typeQuery}'에 해당하는 ISIL 덤프 파일(*.txt)을 찾지 못했습니다. ({isilDir})\n" +
-                   "- 단순 이름이나 중첩 클래스 이름(Outer.Inner 또는 Outer_NestedType_Inner)을 확인하세요.\n" +
-                   "- ISIL 덤프가 최신인지 확인하세요: `ModdingSupportTool dump-isil <게임경로>`";
+            return new IsilReport($"'{typeQuery}'에 해당하는 ISIL 덤프 파일(*.txt)을 찾지 못했습니다. ({isilDir})\n" +
+                                  "- 단순 이름이나 중첩 클래스 이름(Outer.Inner 또는 Outer_NestedType_Inner)을 확인하세요.\n" +
+                                  "- ISIL 덤프가 최신인지 확인하세요: `ModdingSupportTool dump-isil <게임경로>`", true);
         }
 
-        var lines = File.ReadAllLines(file);
-        var methods = ParseMethods(lines);
+        var methods = ParseMethods(File.ReadAllLines(file));
 
         var sb = new StringBuilder();
         sb.AppendLine($"# ISIL: {Path.GetFileNameWithoutExtension(file)}");
@@ -55,204 +61,191 @@ public static class IsilInspector
         TryAppendFieldOffsets(sb, dummyHint ?? isilHint, cleanQuery);
 
         // 2. 메서드 본문 출력 또는 메서드 목록 출력
+        bool found = true;
         if (!string.IsNullOrWhiteSpace(methodName))
         {
-            string targetMethod = methodName.Trim();
-            var matches = methods.Where(m =>
-                m.MethodName.Equals(targetMethod, StringComparison.OrdinalIgnoreCase) ||
-                m.Signature.Contains(targetMethod, StringComparison.OrdinalIgnoreCase)).ToList();
-
-            if (matches.Count == 0)
-            {
-                sb.AppendLine($"[!] '{targetMethod}' 메서드를 찾지 못했습니다.");
-                sb.AppendLine($"정의된 메서드 목록 ({methods.Count}개):");
-                foreach (var m in methods.Take(30))
-                {
-                    sb.AppendLine($"  - {m.Signature} (L{m.StartLine})");
-                }
-                if (methods.Count > 30) sb.AppendLine($"  ... 외 {methods.Count - 30}개");
-            }
-            else
-            {
-                foreach (var m in matches)
-                {
-                    sb.AppendLine("────────────────────────────────────────────────────────────────");
-                    sb.AppendLine($"Method: {m.Signature} (L{m.StartLine}~L{m.EndLine})");
-                    sb.AppendLine("────────────────────────────────────────────────────────────────");
-                    sb.AppendLine(m.Body.TrimEnd());
-                    sb.AppendLine();
-                }
-            }
+            found = AppendMethodBodies(sb, methods, methodName.Trim());
         }
         else
         {
-            // 메서드가 지정되지 않은 경우: 메서드 요약 목록
             sb.AppendLine($"총 {methods.Count}개 메서드가 정의되어 있습니다. 상세 본문(ISIL)을 보려면 method 인자를 지정하세요:");
             sb.AppendLine();
-            foreach (var m in methods)
-            {
-                sb.AppendLine($"  • {m.Signature}");
-            }
+            foreach (var m in methods) sb.AppendLine($"  • {m.Signature}");
         }
 
-        string result = sb.ToString();
-        if (maxChars > 0 && result.Length > maxChars)
+        return new IsilReport(Truncate(sb.ToString(), maxChars, "method 인자로 특정 메서드만 조회하세요"), !found);
+    }
+
+    private static bool AppendMethodBodies(StringBuilder sb, List<IsilMethodInfo> methods, string target)
+    {
+        // 이름이 정확히 같은 메서드가 있으면 그것만 보여 준다. ("Start"가 StartGame·Restart까지 끌고 오지 않게)
+        var matches = methods.Where(m => m.MethodName.Equals(target, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matches.Count == 0)
         {
-            result = result[..maxChars] + $"\n... ({maxChars:N0}자에서 잘림. method 인자로 특정 메서드만 조회하세요)";
+            matches = methods.Where(m => m.Signature.Contains(target, StringComparison.OrdinalIgnoreCase)).ToList();
         }
 
-        return result;
+        if (matches.Count == 0)
+        {
+            sb.AppendLine($"[!] '{target}' 메서드를 찾지 못했습니다.");
+            sb.AppendLine($"정의된 메서드 목록 ({methods.Count}개):");
+            foreach (var m in methods.Take(MethodListPreview)) sb.AppendLine($"  - {m.Signature} (L{m.StartLine})");
+            if (methods.Count > MethodListPreview) sb.AppendLine($"  ... 외 {methods.Count - MethodListPreview}개");
+            return false;
+        }
+
+        const string rule = "────────────────────────────────────────────────────────────────";
+        foreach (var m in matches)
+        {
+            sb.AppendLine(rule);
+            sb.AppendLine($"Method: {m.Signature} (L{m.StartLine}~L{m.EndLine})");
+            sb.AppendLine(rule);
+            sb.AppendLine(m.Body.TrimEnd());
+            sb.AppendLine();
+        }
+        return true;
     }
 
     /// <summary>
-    /// ISIL 덤프 파일들 전체에서 지정한 텍스트/패턴을 검색한다.
+    /// ISIL 덤프 파일들 전체에서 지정한 텍스트를 대소문자 구분 없이 검색한다.
+    /// 결과는 항상 같은 순서(게임 코드 → 기타 어셈블리, 파일 경로 → 줄 번호)로 나온다.
+    /// type 필터가 없으면 UnityEngine*·mscorlib은 건너뛴다.
     /// </summary>
-    public static string Search(
+    public static IsilReport Search(
         string isilHint,
         string query,
         string? typeFilter = null,
-        int limit = 30)
+        int limit = 30,
+        CancellationToken ct = default)
     {
         string? isilDir = IsilLocator.FindIsilDirectory(isilHint, out var isilProblem);
-        if (isilDir == null) return isilProblem ?? "ISIL 덤프 폴더를 찾지 못했습니다.";
-
-        if (string.IsNullOrWhiteSpace(query)) return "검색어를 입력하세요.";
+        if (isilDir == null) return new IsilReport(isilProblem ?? "ISIL 덤프 폴더를 찾지 못했습니다.", true);
+        if (string.IsNullOrWhiteSpace(query)) return new IsilReport("검색어를 입력하세요.", true);
 
         string q = query.Trim();
-        var results = new ConcurrentBag<(string File, string Method, int LineNum, string Line)>();
+        int max = Math.Clamp(limit <= 0 ? 30 : limit, 1, MaxSearchLimit);
+        var index = IsilFileIndex.Get(isilDir);
 
-        void SearchDirectory(string dir)
+        IEnumerable<IsilFile> files;
+        if (string.IsNullOrWhiteSpace(typeFilter))
         {
-            if (!Directory.Exists(dir)) return;
-            IEnumerable<string> files = Directory.EnumerateFiles(dir, "*.txt", SearchOption.AllDirectories);
-            if (!string.IsNullOrWhiteSpace(typeFilter))
-            {
-                string cleanFilter = CleanTypeName(typeFilter);
-                files = files.Where(f => Path.GetFileName(f).Contains(cleanFilter, StringComparison.OrdinalIgnoreCase));
-            }
-
-            Parallel.ForEach(files, (file, state) =>
-            {
-                if (results.Count >= limit) { state.Stop(); return; }
-
-                string currentMethod = "(상단 선언부)";
-                int lineNum = 0;
-                try
-                {
-                    // 빠른 전체 텍스트 확인: 검색어가 없는 파일은 라인 파싱을 완전히 건너뛴다
-                    string text = File.ReadAllText(file);
-                    if (!text.Contains(q, StringComparison.OrdinalIgnoreCase)) return;
-
-                    using var reader = new StringReader(text);
-                    string? line;
-                    while ((line = reader.ReadLine()) != null)
-                    {
-                        lineNum++;
-                        if (line.StartsWith("Method: ", StringComparison.Ordinal))
-                        {
-                            currentMethod = line[8..].Trim();
-                        }
-
-                        if (line.Contains(q, StringComparison.OrdinalIgnoreCase))
-                        {
-                            results.Add((Path.GetFileName(file), currentMethod, lineNum, line.Trim()));
-                            if (results.Count >= limit)
-                            {
-                                state.Stop();
-                                break;
-                            }
-                        }
-                    }
-                }
-                catch { }
-            });
+            files = index.Files.Where(f => !f.IsEngineLibrary);
+        }
+        else
+        {
+            string clean = CleanTypeName(typeFilter);
+            string nested = clean.Replace(".", NestedTypeMarker);
+            files = index.Files.Where(f => f.FileName.Contains(clean, StringComparison.OrdinalIgnoreCase) ||
+                                           f.FileName.Contains(nested, StringComparison.OrdinalIgnoreCase));
         }
 
-        // 1. Assembly-CSharp 및 Assembly-CSharp-firstpass 먼저 검색
-        string acDir = Path.Combine(isilDir, "Assembly-CSharp");
-        if (Directory.Exists(acDir)) SearchDirectory(acDir);
-
-        string acFirst = Path.Combine(isilDir, "Assembly-CSharp-firstpass");
-        if (Directory.Exists(acFirst) && results.Count < limit) SearchDirectory(acFirst);
-
-        // 2. 결과가 부족하면 기타 게임 폴더 검색
-        if (results.Count < limit)
-        {
-            foreach (var sub in Directory.EnumerateDirectories(isilDir))
-            {
-                string name = Path.GetFileName(sub);
-                if (name.StartsWith("Assembly-CSharp", StringComparison.OrdinalIgnoreCase)) continue;
-                if (name.StartsWith("UnityEngine", StringComparison.OrdinalIgnoreCase) || name.Equals("mscorlib", StringComparison.OrdinalIgnoreCase)) continue;
-
-                SearchDirectory(sub);
-                if (results.Count >= limit) break;
-            }
-        }
-
-        var sorted = results
-            .OrderBy(r => r.File, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(r => r.LineNum)
-            .Take(limit)
+        // 순서를 지키는 병렬 검색: 예전에는 병렬 스레드가 먼저 끝난 순서대로 limit개를 잘라서 실행할 때마다 결과가 달랐다.
+        // limit+1개까지 모아서 더 있는지만 판단한다.
+        var matcher = new IsilTextMatcher(q);
+        var hits = Partitioner.Create(files.ToList(), loadBalance: true)
+            .AsParallel()
+            .AsOrdered()
+            .WithCancellation(ct)
+            .SelectMany(f => SearchFile(f, matcher, max + 1))
+            .Take(max + 1)
             .ToList();
 
+        bool more = hits.Count > max;
+        if (more) hits.RemoveRange(max, hits.Count - max);
+
         var sb = new StringBuilder();
-        sb.AppendLine($"# ISIL 검색 결과: '{query}' ({sorted.Count}건)");
+        sb.AppendLine($"# ISIL 검색 결과: '{q}' ({hits.Count}건{(more ? "+" : "")})");
         sb.AppendLine($"폴더: {isilDir}");
         sb.AppendLine();
 
-        if (sorted.Count == 0)
+        if (hits.Count == 0)
         {
-            sb.AppendLine("일치하는 결과가 없습니다.");
-            return sb.ToString();
+            sb.AppendLine("일치하는 결과가 없습니다." + (typeFilter == null ? " (UnityEngine*·mscorlib은 type 필터를 줄 때만 검색합니다)" : ""));
+            return new IsilReport(sb.ToString().TrimEnd());
         }
 
-        foreach (var r in sorted)
+        foreach (var h in hits)
         {
-            sb.AppendLine($"{r.File}:{r.LineNum}  [{r.Method}]");
-            sb.AppendLine($"  {r.Line}");
+            sb.AppendLine($"{h.File}:{h.Line}  [{h.Method}]");
+            sb.AppendLine($"  {h.Text}");
         }
 
-        if (results.Count > limit)
+        if (more)
         {
             sb.AppendLine();
-            sb.AppendLine($"... 총 {results.Count}건 중 상위 {limit}건만 표시했습니다. type 인자로 검색 범위를 좁히세요.");
+            sb.AppendLine($"... 결과가 더 있습니다. 상위 {max}건만 표시했습니다. type 인자로 범위를 좁히거나 limit을 늘리세요.");
         }
 
-        return sb.ToString();
+        return new IsilReport(sb.ToString().TrimEnd());
+    }
+
+    private readonly record struct SearchHit(string File, string Method, int Line, string Text);
+
+    private static List<SearchHit> SearchFile(IsilFile file, IsilTextMatcher matcher, int cap)
+    {
+        var hits = new List<SearchHit>();
+        string? text;
+        try { text = matcher.ReadIfContains(file.Path); }
+        catch (IOException) { return hits; }
+        catch (UnauthorizedAccessException) { return hits; }
+        if (text == null) return hits;
+
+        string currentMethod = "(상단 선언부)";
+        int lineNum = 0;
+        using var reader = new StringReader(text);
+        string? line;
+        while ((line = reader.ReadLine()) != null)
+        {
+            lineNum++;
+            if (line.StartsWith(MethodMarker, StringComparison.Ordinal)) currentMethod = line[MethodMarker.Length..].Trim();
+            if (!line.Contains(matcher.Query, StringComparison.OrdinalIgnoreCase)) continue;
+
+            hits.Add(new SearchHit(file.RelativePath, currentMethod, lineNum, line.Trim()));
+            if (hits.Count >= cap) break;
+        }
+        return hits;
     }
 
     private static string? FindTypeFile(string isilDir, string cleanType)
     {
-        string targetFile = cleanType + ".txt";
-
-        // 0. Assembly-CSharp 하위 우선 확인
+        // 0. 흔한 경우(게임 코드의 단순 이름)는 전체 색인 없이 Assembly-CSharp 하위만 본다. CLI처럼 매번 새 프로세스일 때 색인 비용을 아낀다.
         string assemblyCSharp = Path.Combine(isilDir, "Assembly-CSharp");
-        if (Directory.Exists(assemblyCSharp))
+        if (!IsilFileIndex.IsCached(isilDir) && Directory.Exists(assemblyCSharp) && cleanType.IndexOfAny(new[] { '.', '*', '?' }) < 0)
         {
-            string directInAc = Path.Combine(assemblyCSharp, targetFile);
-            if (File.Exists(directInAc)) return directInAc;
-
-            var inAc = Directory.EnumerateFiles(assemblyCSharp, targetFile, SearchOption.AllDirectories).FirstOrDefault();
-            if (inAc != null) return inAc;
+            string? quick = Directory.EnumerateFiles(assemblyCSharp, cleanType + ".txt", SearchOption.AllDirectories)
+                .OrderBy(p => p.Length)
+                .FirstOrDefault();
+            if (quick != null) return quick;
         }
 
-        // 1. 단순 일치 (SpecialSongManager.txt)
-        var direct = Directory.EnumerateFiles(isilDir, targetFile, SearchOption.AllDirectories).FirstOrDefault();
-        if (direct != null) return direct;
+        return FindTypeFile(IsilFileIndex.Get(isilDir), cleanType)?.Path;
+    }
 
-        // 2. 중첩 클래스 매칭 (SpecialSongManager_NestedType_HideBmsInfo.txt)
+    private static IsilFile? FindTypeFile(IsilFileIndex index, string cleanType)
+    {
+        // 1. 파일 이름이 정확히 같은 것 (Assembly-CSharp 우선 정렬되어 있음)
+        if (index.ByName(cleanType).FirstOrDefault() is { } exact) return exact;
+
         if (cleanType.Contains('.'))
         {
-            string nestedName = cleanType.Replace('.', '_');
-            var nestedMatch = Directory.EnumerateFiles(isilDir, $"*{nestedName}*.txt", SearchOption.AllDirectories).FirstOrDefault();
-            if (nestedMatch != null) return nestedMatch;
+            // 2. 네임스페이스 포함 이름: FormulaBase.StageBattleComponent → .../FormulaBase/StageBattleComponent.txt
+            string asPath = Path.DirectorySeparatorChar + cleanType.Replace('.', Path.DirectorySeparatorChar) + ".txt";
+            if (index.Files.FirstOrDefault(f => (Path.DirectorySeparatorChar + f.RelativePath).EndsWith(asPath, StringComparison.OrdinalIgnoreCase)) is { } byPath) return byPath;
+
+            // 3. 중첩 클래스: SpecialSongManager.HideBmsInfo → SpecialSongManager_NestedType_HideBmsInfo.txt
+            foreach (string nested in new[] { cleanType.Replace(".", NestedTypeMarker), cleanType.Replace('.', '_') })
+            {
+                if (index.ByName(nested).FirstOrDefault() is { } nestedExact) return nestedExact;
+                if (index.Files.FirstOrDefault(f => f.Name.EndsWith(nested, StringComparison.OrdinalIgnoreCase)) is { } nestedSuffix) return nestedSuffix;
+            }
         }
 
-        // 3. 끝 이름 매칭
+        // 4. 끝 이름 매칭: 가장 짧은 파일 이름
         int lastDot = cleanType.LastIndexOf('.');
         string shortName = lastDot >= 0 ? cleanType[(lastDot + 1)..] : cleanType;
-        return Directory.EnumerateFiles(isilDir, $"*{shortName}.txt", SearchOption.AllDirectories)
-            .OrderBy(f => Path.GetFileName(f).Length)
+        return index.Files
+            .Where(f => f.Name.EndsWith(shortName, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(f => f.FileName.Length)
             .FirstOrDefault();
     }
 
@@ -262,27 +255,18 @@ public static class IsilInspector
         int i = 0;
         while (i < lines.Length)
         {
-            if (lines[i].StartsWith("Method: ", StringComparison.Ordinal))
-            {
-                int startLine = i + 1;
-                string sig = lines[i][8..].Trim();
-                string methodName = ExtractMethodName(sig);
-
-                i++;
-                var bodyLines = new List<string>();
-                while (i < lines.Length && !lines[i].StartsWith("Method: ", StringComparison.Ordinal))
-                {
-                    bodyLines.Add(lines[i]);
-                    i++;
-                }
-
-                int endLine = i;
-                list.Add(new IsilMethodInfo(sig, methodName, startLine, endLine, string.Join("\n", bodyLines)));
-            }
-            else
+            if (!lines[i].StartsWith(MethodMarker, StringComparison.Ordinal))
             {
                 i++;
+                continue;
             }
+
+            int startLine = i + 1;
+            string sig = lines[i][MethodMarker.Length..].Trim();
+            int bodyStart = ++i;
+            while (i < lines.Length && !lines[i].StartsWith(MethodMarker, StringComparison.Ordinal)) i++;
+
+            list.Add(new IsilMethodInfo(sig, ExtractMethodName(sig), startLine, i, string.Join("\n", lines, bodyStart, i - bodyStart)));
         }
         return list;
     }
@@ -303,22 +287,24 @@ public static class IsilInspector
         try
         {
             var offsets = ClosureInspector.Use(dummyDir, ci => ci.GetFieldOffsets(cleanType));
-            if (offsets != null && offsets.Count > 0)
+            if (offsets.Count == 0) return;
+
+            sb.AppendLine("[필드 오프셋 (cpp2il_out / DummyDll)]");
+            foreach (var f in offsets)
             {
-                sb.AppendLine("[필드 오프셋 (cpp2il_out / DummyDll)]");
-                foreach (var f in offsets)
-                {
-                    string offsetStr = f.Offset != null ? $"@{f.Offset,-8}" : "          ";
-                    sb.AppendLine($"  {offsetStr} {f.Type} {f.Name}");
-                }
-                sb.AppendLine();
+                string offsetStr = f.Offset != null ? $"@{f.Offset,-8}" : "          ";
+                sb.AppendLine($"  {offsetStr} {f.Type} {f.Name}");
             }
+            sb.AppendLine();
         }
-        catch
+        catch (Exception)
         {
             // 더미 DLL 읽기 실패는 부가 정보이므로 조용히 생략
         }
     }
+
+    private static string Truncate(string text, int maxChars, string hint) =>
+        maxChars > 0 && text.Length > maxChars ? text[..maxChars] + $"\n... ({maxChars:N0}자에서 잘림. {hint})" : text;
 
     private static string CleanTypeName(string name)
     {
