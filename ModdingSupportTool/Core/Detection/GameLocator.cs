@@ -30,7 +30,8 @@ public static class GameLocator
                 if (!Directory.Exists(dir)) continue;
                 string? dataDir = FindDataDirectory(dir);
                 bool hasMelonLoader = Directory.Exists(Path.Combine(dir, "MelonLoader"));
-                if (dataDir != null || hasMelonLoader || File.Exists(Path.Combine(dir, "UnityPlayer.dll")))
+                if (dataDir != null || hasMelonLoader || File.Exists(Path.Combine(dir, "UnityPlayer.dll")) ||
+                    File.Exists(Path.Combine(dir, "UnityCrashHandler64.exe")) || File.Exists(Path.Combine(dir, "UnityCrashHandler32.exe")))
                 {
                     return Build(dir, dataDir, hasMelonLoader);
                 }
@@ -51,7 +52,9 @@ public static class GameLocator
             return Directory.EnumerateDirectories(dir, "*_Data")
                 .FirstOrDefault(d => Directory.Exists(Path.Combine(d, "Managed")) ||
                                      Directory.Exists(Path.Combine(d, "il2cpp_data")) ||
-                                     File.Exists(Path.Combine(d, "globalgamemanagers")));
+                                     File.Exists(Path.Combine(d, "globalgamemanagers")) ||
+                                     File.Exists(Path.Combine(d, "data.unity3d")) ||
+                                     File.Exists(Path.Combine(d, "boot.config")));
         }
         catch (Exception)
         {

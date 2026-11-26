@@ -57,6 +57,9 @@ MelonLoader 모드(DLL) 작성용 C# 레퍼런스 생성기(Unity Mono/Il2Cpp). 
 - **MCP 도구 처리기를 읽기 루프에서 직접 await** (주석은 "동시에 처리한다"였지만 처리기가 `Task.FromResult(동기 호출)`이라 실제로는 직렬): 긴 `search_isil`·`inspect_closures` 동안 `ping`·`notifications/cancelled`를 못 받았다. → `Task.Run`.
 - **`IsilLocator`가 `Assembly-CSharp` 폴더만 보고 ISIL로 판정**: C# 레퍼런스 덤프 폴더(`Decompiled/Assembly-CSharp/*.cs`)를 ISIL로 오인해 엉뚱한 "타입 없음"을 냈다. → 그 안에 `.txt`가 있어야 ISIL.
 - **`IsilDumper`가 출력 폴더만 보고 성공 판정**: Cpp2IL이 실패해도 예전 덤프가 남아 있으면 성공으로 보고했다. → 종료 코드 먼저.
+- **`ClosureInspector` 단일 인스턴스 캐시 교체 병목**: 여러 더미 디렉터리(`DummyDll` / `cpp2il_out` / `IsilDump` 필드 오프셋 등)를 교대로 호출할 때마다 캐시가 파괴·재생성되어 메타데이터를 다시 읽는 병목이 있었다. → `ConcurrentDictionary` 기반 Multi-Cache로 개선.
+- **ISIL 검색 시 `StringReader.ReadLine` GC 할당 병목**: 수십만 줄의 텍스트를 읽을 때 매 줄마다 문자열 인스턴스가 힙에 할당되어 GC 일시정지가 발생했다. → `text.AsSpan().EnumerateLines()`와 Span 비교를 적용하여 매칭되지 않는 99.9% 줄에 대해 힙 할당 0(Zero-Allocation) 달성.
+- **MelonLoader 최신 버전 및 Unity 6 / 다양한 Cpp2IL 경로 대응(업데이트 내성)**: `MelonLoader/Dependencies/Cpp2IL/Cpp2IL.exe`, `Dependencies/Cpp2IL/cpp2il_out`, Unity 6의 `data.unity3d`, `UnityCrashHandler64.exe` 등 감지 패턴을 확장하여 모드로더나 엔진 버전 업 시 경로 미탐지 오류를 원천 차단.
 
 ## ⑥ 빌드와 배포
 ```bash

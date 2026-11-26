@@ -63,6 +63,9 @@ MCP 서버(`ModdingSupportTool.exe mcp`)가 제공하는 도구:
 | `generate_harmony_patch` | 실제 시그니처로 HarmonyX Prefix/Postfix 생성 |
 | `inspect_closures` | (Il2Cpp, 훅이 안 잡힐 때) 람다·클로저·코루틴의 RVA, 공유 주소(ICF), Interop 이름 |
 | `generate_melon_mod_project` | 게임 경로를 채운 MelonLoader 모드 `.csproj` + `Core.cs` 생성 |
+| `dump_game_isil` | Cpp2IL로 Il2Cpp 게임 메서드 본문 전체 ISIL 덤프 생성 (`<게임>/IsilDump/`) |
+| `inspect_isil_method` | 특정 타입의 메서드 로직(ISIL 바이트코드 분기/대입) 및 더미 필드 오프셋 조회 |
+| `search_isil` | 전체 ISIL 덤프 파일에서 고속 문자열 검색 (Span 기반 비할당 탐색) |
 
 이 저장소는 그대로 **Claude Code 플러그인 마켓플레이스**이자 **Antigravity 플러그인**이기도 합니다 ([`agent/`](agent/README.md)).
 
@@ -109,6 +112,9 @@ dotnet run --project ModdingSupportTool     # 또는 Publish\ModdingSupportTool.
 .\Publish\ModdingSupportTool.exe search "PlayerController" --ref ".\Decompiled"
 .\Publish\ModdingSupportTool.exe patch "PlayerController" "TakeDamage" --ref ".\Decompiled"
 .\Publish\ModdingSupportTool.exe closures "AchievementForSteam" "SetAchievementUnlock" --dummy "D:\Games\MyGame"
+.\Publish\ModdingSupportTool.exe dump-isil "D:\Games\MyGame"                                # Cpp2IL ISIL 본문 덤프
+.\Publish\ModdingSupportTool.exe isil "StageBattleComponent" "GameStart" --isil "D:\Games\MyGame"  # ISIL 메서드 로직 및 필드 오프셋
+.\Publish\ModdingSupportTool.exe search-isil "InvokeHideBms" --type "SpecialSongManager"    # ISIL 고속 텍스트 검색
 .\Publish\ModdingSupportTool.exe template "D:\Games\MyGame" "MyMod" --out "D:\Mods\MyMod"
 .\Publish\ModdingSupportTool.exe help
 ```

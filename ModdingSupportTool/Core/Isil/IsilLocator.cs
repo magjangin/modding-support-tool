@@ -11,7 +11,12 @@ public static class IsilLocator
     private static readonly string[] RelativeCpp2IlPaths =
     {
         Path.Combine("MelonLoader", "Dependencies", "Il2CppAssemblyGenerator", "Cpp2IL", "Cpp2IL.exe"),
+        Path.Combine("MelonLoader", "Dependencies", "Cpp2IL", "Cpp2IL.exe"),
+        Path.Combine("MelonLoader", "Il2CppAssemblyGenerator", "Cpp2IL", "Cpp2IL.exe"),
+        Path.Combine("MelonLoader", "Il2CppAssemblyGenerator", "Cpp2IL.exe"),
         Path.Combine("Dependencies", "Il2CppAssemblyGenerator", "Cpp2IL", "Cpp2IL.exe"),
+        Path.Combine("Dependencies", "Cpp2IL", "Cpp2IL.exe"),
+        Path.Combine("Cpp2IL", "Cpp2IL.exe"),
         "Cpp2IL.exe"
     };
 
