@@ -28,8 +28,16 @@ public readonly record struct InteropLookup(string? Name, bool TypeResolved);
 /// </summary>
 public sealed class ClosureInspector : IDisposable
 {
-    // MelonLoader가 Il2CppAssemblies를 만들 때 Cpp2IL로 함께 생성하는 더미 어셈블리 폴더
+    // MelonLoader가 Il2CppAssemblies를 만들 때 Cpp2IL로 함께 생성하는 더미 어셈블리 폴더 후보들
     public static readonly string MelonLoaderCpp2IlOut = Path.Combine("Dependencies", "Il2CppAssemblyGenerator", "Cpp2IL", "cpp2il_out");
+    private static readonly string[] RelativeCpp2IlOutPaths =
+    {
+        Path.Combine("Dependencies", "Il2CppAssemblyGenerator", "Cpp2IL", "cpp2il_out"),
+        Path.Combine("Dependencies", "Cpp2IL", "cpp2il_out"),
+        Path.Combine("Il2CppAssemblyGenerator", "Cpp2IL", "cpp2il_out"),
+        Path.Combine("Il2CppAssemblyGenerator", "cpp2il_out"),
+        "cpp2il_out"
+    };
 
     // Il2CppDumper는 Il2CppDummyDll 어셈블리에, Cpp2IL은 각 어셈블리 안 Cpp2ILInjected 네임스페이스에 주소 속성을 정의한다.
     private static readonly string[] DummyAttributeNamespaces = { "Il2CppDummyDll", "Cpp2ILInjected" };
@@ -49,10 +57,11 @@ public sealed class ClosureInspector : IDisposable
     private static readonly Regex InvalidIdentifierChars = new(@"[^A-Za-z0-9_]", RegexOptions.Compiled);
 
     private static readonly object CacheGate = new();
-    private static ClosureInspector? _cached;
+    private static readonly ConcurrentDictionary<string, (DateTime Stamp, ClosureInspector Inspector)> Cache = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly MetadataLoadContext _mlc;
     private readonly List<Assembly> _assemblies = new();
+    private readonly List<string> _assemblyPaths = new();
     private readonly Dictionary<Assembly, Type[]> _types = new();
     private Dictionary<string, List<AddressEntry>>? _addressMap;
     private readonly DateTime _stamp;
@@ -78,7 +87,11 @@ public sealed class ClosureInspector : IDisposable
         _mlc = new MetadataLoadContext(new SimpleNameResolver(paths), "mscorlib");
         foreach (string path in paths.Values.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
         {
-            try { _assemblies.Add(_mlc.LoadFromAssemblyPath(path)); }
+            try
+            {
+                _assemblies.Add(_mlc.LoadFromAssemblyPath(path));
+                _assemblyPaths.Add(path);
+            }
             catch (Exception) { /* 메타데이터가 깨진 DLL은 건너뛴다 */ }
         }
 
@@ -147,8 +160,11 @@ public sealed class ClosureInspector : IDisposable
         var game = GameLocator.Find(dir);
         if (game?.MelonLoaderDirectory != null)
         {
-            string cpp2il = Path.Combine(game.MelonLoaderDirectory, MelonLoaderCpp2IlOut);
-            if (LooksLikeDummyFolder(cpp2il)) return cpp2il;
+            foreach (var rel in RelativeCpp2IlOutPaths)
+            {
+                string candidate = Path.Combine(game.MelonLoaderDirectory, rel);
+                if (LooksLikeDummyFolder(candidate)) return candidate;
+            }
         }
 
         problem = $"DummyDll을 찾지 못했습니다: {path}\n" +
@@ -163,21 +179,29 @@ public sealed class ClosureInspector : IDisposable
         System.IO.Directory.Exists(dir) && File.Exists(Path.Combine(dir, "mscorlib.dll")) &&
         System.IO.Directory.EnumerateFiles(dir, "*.dll").Skip(1).Any();
 
-    /// <summary>같은 폴더를 연달아 조회할 때(MCP) 어셈블리와 주소 색인을 다시 만들지 않는다.</summary>
+    /// <summary>같은 폴더를 연달아 조회할 때(MCP/CLI) 어셈블리와 주소 색인을 다시 만들지 않는다. 멀티 폴더 캐시를 유지한다.</summary>
     public static T Use<T>(string directory, Func<ClosureInspector, T> action)
     {
         string key = Path.GetFullPath(directory).TrimEnd('\\', '/');
         DateTime stamp = System.IO.Directory.GetLastWriteTimeUtc(key);
+
+        ClosureInspector inspector;
         lock (CacheGate)
         {
-            if (_cached == null || !string.Equals(_cached.Directory, key, StringComparison.OrdinalIgnoreCase) || _cached._stamp != stamp)
+            if (!Cache.TryGetValue(key, out var entry) || entry.Stamp != stamp)
             {
-                _cached?.Dispose();
-                _cached = null;
-                _cached = new ClosureInspector(key, stamp);
+                entry.Inspector?.Dispose();
+                var created = new ClosureInspector(key, stamp);
+                Cache[key] = (stamp, created);
+                inspector = created;
             }
-            return action(_cached);
+            else
+            {
+                inspector = entry.Inspector;
+            }
         }
+
+        return action(inspector);
     }
 
     // ───────────────────────────── 조회 ─────────────────────────────
@@ -346,7 +370,7 @@ public sealed class ClosureInspector : IDisposable
         if (_addressMap != null) return _addressMap;
 
         var perAssembly = new ConcurrentBag<List<(string Rva, AddressEntry Entry)>>();
-        Parallel.ForEach(_assemblies.Select(a => a.Location).Where(File.Exists),
+        Parallel.ForEach(_assemblyPaths.Where(File.Exists),
             new ParallelOptions { CancellationToken = ct },
             path => perAssembly.Add(AddressIndexer.Index(path)));
 

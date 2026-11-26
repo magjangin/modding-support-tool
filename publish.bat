@@ -19,10 +19,14 @@ echo 프로젝트: %PROJ_PATH%
 echo 출력위치: %PUBLISH_DIR%
 echo.
 
-:: 기존 Publish 폴더 정리
+:: 기존 Publish 폴더 정리 (실행 중인 파일 잠금 대비 old 이름 변경)
 if exist "%PUBLISH_DIR%" (
     echo 기존 Publish 폴더 정리 중...
-    rd /s /q "%PUBLISH_DIR%"
+    if exist "%PUBLISH_DIR%\ModdingSupportTool.exe" (
+        del /f /q "%PUBLISH_DIR%\ModdingSupportTool.old.exe" >nul 2>&1
+        move /y "%PUBLISH_DIR%\ModdingSupportTool.exe" "%PUBLISH_DIR%\ModdingSupportTool.old.exe" >nul 2>&1
+    )
+    rd /s /q "%PUBLISH_DIR%" >nul 2>&1
 )
 
 dotnet publish "%PROJ_PATH%" -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o "%PUBLISH_DIR%"
