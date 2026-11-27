@@ -61,6 +61,7 @@ internal sealed class TypeSignatureInfo
     public List<string> Events = new List<string>();
     public List<string> Constructors = new List<string>();
     public List<string> Methods = new List<string>();
+    public List<string> GenericConstraints = new List<string>();
 }
 
 public sealed class BuiltinSignatureDumper
@@ -435,11 +436,60 @@ public sealed class BuiltinSignatureDumper
             string retType = (method.ReturnType.IsByRef ? "ref " : "") + names.Format(method.ReturnType);
             string paramsStr = string.Join(", ", method.GetParameters().Select(p => FormatParameter(p, names)));
             string genArgs = method.IsGenericMethod ? $"<{string.Join(", ", method.GetGenericArguments().Select(t => t.Name))}>" : "";
+            string methodConstraints = method.IsGenericMethodDefinition
+                ? FormatConstraintsString(method.GetGenericArguments(), names)
+                : "";
 
-            info.Methods.Add($"{GetMethodAccess(method)}{GetMethodModifiers(method)} {retType} {method.Name}{genArgs}({paramsStr});");
+            info.Methods.Add($"{GetMethodAccess(method)}{GetMethodModifiers(method)} {retType} {method.Name}{genArgs}({paramsStr}){methodConstraints};");
+        }
+
+        if (type.IsGenericTypeDefinition)
+        {
+            int inherited = type.DeclaringType?.GetGenericArguments().Length ?? 0;
+            var ownGenerics = type.GetGenericArguments().Skip(inherited).ToArray();
+            info.GenericConstraints = FormatConstraintsList(ownGenerics, names);
         }
 
         return info;
+    }
+
+    private static string FormatConstraintsString(Type[] genericParams, TypeNameFormatter names)
+    {
+        var list = FormatConstraintsList(genericParams, names);
+        return list.Count > 0 ? " " + string.Join(" ", list) : "";
+    }
+
+    private static List<string> FormatConstraintsList(Type[] genericParams, TypeNameFormatter names)
+    {
+        var result = new List<string>();
+        foreach (var p in genericParams)
+        {
+            if (!p.IsGenericParameter) continue;
+            var clauses = new List<string>();
+            var attrs = p.GenericParameterAttributes;
+            var special = attrs & GenericParameterAttributes.SpecialConstraintMask;
+
+            if ((special & GenericParameterAttributes.ReferenceTypeConstraint) != 0) clauses.Add("class");
+            if ((special & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0) clauses.Add("struct");
+
+            foreach (var constraint in p.GetGenericParameterConstraints())
+            {
+                if (constraint == typeof(ValueType)) continue;
+                clauses.Add(names.Format(constraint));
+            }
+
+            if ((special & GenericParameterAttributes.DefaultConstructorConstraint) != 0 &&
+                (special & GenericParameterAttributes.NotNullableValueTypeConstraint) == 0)
+            {
+                clauses.Add("new()");
+            }
+
+            if (clauses.Count > 0)
+            {
+                result.Add($"where {p.Name} : {string.Join(", ", clauses)}");
+            }
+        }
+        return result;
     }
 
     private static string GetTypeAccess(Type type)
@@ -748,7 +798,8 @@ public sealed class BuiltinSignatureDumper
         string baseClause = bases.Count > 0 ? $" : {string.Join(", ", bases)}" : "";
 
         if (info.DeclaringTypeName != null) sb.Append(indent).Append("// Nested in: ").AppendLine(info.DeclaringTypeName);
-        sb.Append(indent).Append(info.AccessModifiers).Append(' ').Append(info.Kind).Append(' ').Append(info.Name).AppendLine(baseClause);
+        string typeConstraints = info.GenericConstraints.Count > 0 ? " " + string.Join(" ", info.GenericConstraints) : "";
+        sb.Append(indent).Append(info.AccessModifiers).Append(' ').Append(info.Kind).Append(' ').Append(info.Name).Append(baseClause).AppendLine(typeConstraints);
         sb.Append(indent).AppendLine("{");
 
         string memberIndent = indent + "    ";

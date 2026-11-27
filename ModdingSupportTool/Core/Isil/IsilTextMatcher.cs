@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace ModdingSupportTool.Core.Isil;
@@ -13,26 +14,31 @@ internal sealed class IsilTextMatcher
 {
     private static readonly byte[] Utf8Bom = { 0xEF, 0xBB, 0xBF };
 
-    private readonly byte[]? _asciiLower;
+    private readonly byte[]? _primaryAsciiLower;
 
     public IsilTextMatcher(string query)
     {
-        Query = query;
-        if (query.Length > 0 && Ascii.IsValid(query))
+        Query = query.Trim();
+        Tokens = Query.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+
+        // 여러 단어 중 가장 긴 단어를 1차 필터용(Primary) 키워드로 삼는다 (가장 희귀하므로 불필요한 디코딩을 최소화)
+        string primary = Tokens.OrderByDescending(t => t.Length).FirstOrDefault() ?? Query;
+        if (primary.Length > 0 && Ascii.IsValid(primary))
         {
-            _asciiLower = Encoding.ASCII.GetBytes(query.ToLowerInvariant());
+            _primaryAsciiLower = Encoding.ASCII.GetBytes(primary.ToLowerInvariant());
         }
     }
 
     public string Query { get; }
+    public string[] Tokens { get; }
 
     /// <summary>파일에 검색어가 있으면 내용을, 없으면 null을 돌려준다.</summary>
     public string? ReadIfContains(string path)
     {
         byte[] bytes = File.ReadAllBytes(path);
-        if (_asciiLower != null)
+        if (_primaryAsciiLower != null)
         {
-            return ContainsAsciiIgnoreCase(bytes, _asciiLower) ? Decode(bytes) : null;
+            return ContainsAsciiIgnoreCase(bytes, _primaryAsciiLower) ? Decode(bytes) : null;
         }
 
         string text = Decode(bytes);

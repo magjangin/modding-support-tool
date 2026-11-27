@@ -193,7 +193,7 @@ public static class IsilInspector
         string currentMethod = "(상단 선언부)";
         int lineNum = 0;
         ReadOnlySpan<char> methodMarker = MethodMarker.AsSpan();
-        ReadOnlySpan<char> querySpan = matcher.Query.AsSpan();
+        var tokens = matcher.Tokens;
 
         foreach (var line in text.AsSpan().EnumerateLines())
         {
@@ -203,7 +203,16 @@ public static class IsilInspector
                 currentMethod = line[methodMarker.Length..].Trim().ToString();
             }
 
-            if (!line.Contains(querySpan, StringComparison.OrdinalIgnoreCase)) continue;
+            bool matches = true;
+            for (int t = 0; t < tokens.Length; t++)
+            {
+                if (!line.Contains(tokens[t].AsSpan(), StringComparison.OrdinalIgnoreCase))
+                {
+                    matches = false;
+                    break;
+                }
+            }
+            if (!matches) continue;
 
             hits.Add(new SearchHit(file.RelativePath, currentMethod, lineNum, line.Trim().ToString()));
             if (hits.Count >= cap) break;
