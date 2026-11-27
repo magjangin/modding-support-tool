@@ -41,7 +41,7 @@
 ## 📁 3. 애플리케이션 (`ModdingSupportTool/`)
 
 ### 루트 파일
-- [`ModdingSupportTool.csproj`](../ModdingSupportTool/ModdingSupportTool.csproj) — `net10.0`, `WinExe`, 버전 1.1.0. Avalonia 12, CommunityToolkit.Mvvm, Microsoft.CodeAnalysis.CSharp. 임베디드 리소스: 덤퍼 코어 소스(`Export/SignatureDumper.cs`), 스킬 파일(`agent/skills/**`).
+- [`ModdingSupportTool.csproj`](../ModdingSupportTool/ModdingSupportTool.csproj) — `net10.0`, `WinExe`, 버전 1.2.0. Avalonia 12, CommunityToolkit.Mvvm, Microsoft.CodeAnalysis.CSharp. 임베디드 리소스: 덤퍼 코어 소스(`Export/SignatureDumper.cs`), 스킬 파일(`agent/skills/**`).
 - [`Program.cs`](../ModdingSupportTool/Program.cs) — 인자 없음 → GUI, `mcp` → MCP 서버(콘솔 미연결), 그 밖 → CLI. 출력이 리디렉션되지 않았을 때만 콘솔에 붙는다.
 - `App.axaml(.cs)`, `ViewLocator.cs`, `app.manifest` — Avalonia 앱 수명 주기, 뷰 매핑, DPI 매니페스트.
 
@@ -49,7 +49,7 @@
 - [`ModdingToolkit.cs`](../ModdingSupportTool/Agent/ModdingToolkit.cs) — MCP 도구와 CLI 하위 명령이 함께 쓰는 기능(판별·덤프·개요·검색·선언 읽기·패치·템플릿), 레퍼런스 폴더 결정, 범위 밖(Unreal 등) 안내.
 - [`AgentInstaller.cs`](../ModdingSupportTool/Agent/AgentInstaller.cs) — 스킬 설치(내장/URL/폴더 출처), MCP 등록(공식 CLI 또는 JSON 병합), 제거, 상태.
 - [`Mcp/McpServer.cs`](../ModdingSupportTool/Agent/Mcp/McpServer.cs) — stdio JSON-RPC 2.0 MCP 서버 (버전 협상, 동시 처리, 취소, 진행률).
-- [`Mcp/McpTools.cs`](../ModdingSupportTool/Agent/Mcp/McpTools.cs) — 도구 7개의 이름·설명·입력 스키마와 핸들러.
+- [`Mcp/McpTools.cs`](../ModdingSupportTool/Agent/Mcp/McpTools.cs) — 도구 11개(백엔드 판별, 덤프, 개요, 검색, 선언 읽기, Harmony 패치, 클로저 주소, 모드 템플릿, ISIL 덤프, ISIL 메서드 로직, ISIL 고속 검색)의 이름·설명·입력 스키마와 핸들러.
 
 ### 📂 `Cli/`
 - [`CliRunner.cs`](../ModdingSupportTool/Cli/CliRunner.cs) — 하위 명령(`dump`, `outline`, `detect`, `refs`, `search`, `type`, `patch`, `closures`, `template`, `mcp`, `agent`)과 예전 인자 형식 처리, 사용법·종료 코드.

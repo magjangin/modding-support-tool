@@ -211,6 +211,7 @@ public static class HarmonyPatchGenerator
             var prefixArgs = new List<string>(injected);
             if (returnsValue) prefixArgs.Add($"ref {target.ReturnType} __result");
             sb.AppendLine("        // 원본 실행 전에 호출됩니다. false를 반환하면 원본을 건너뜁니다" + (returnsValue ? " (__result에 값을 넣어 반환값 대체)." : "."));
+            sb.AppendLine("        // 다른 모드의 건너뛰기 여부를 확인하려면 'bool __runOriginal' 인자를 추가할 수 있습니다.");
             sb.Append("        private static bool Prefix(").Append(string.Join(", ", prefixArgs)).AppendLine(")");
             sb.AppendLine("        {");
             sb.AppendLine("            return true;");
