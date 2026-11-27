@@ -92,6 +92,9 @@ dotnet build -c Release -p:CopyToMods=true    # 사용자 확인 후: <게임>/M
 | `generate_harmony_patch` | `type`, `method` | `patch`(both/prefix/postfix), `reference_dir` |
 | `inspect_closures` | `type` | `method`, `dummy_path`(게임 폴더 또는 DummyDll), `assembly`, `max_chars`, `reference_dir` |
 | `generate_melon_mod_project` | `game_path`, `mod_name` | `author`, `output_dir`, `overwrite` |
+| `dump_game_isil` | `game_path` | `output_dir` |
+| `inspect_isil_method` | `type` | `method`, `dummy_path`, `isil_path`, `max_chars` |
+| `search_isil` | `query` | `type_filter`, `isil_path`, `limit` |
 
 `reference_dir`를 생략하면: 이번 세션의 마지막 덤프 → `mcp --ref` 값 → 환경 변수 `MST_REFERENCE_DIR` → 기본 출력 폴더 순으로 찾는다.
 기본 출력 폴더 아래에 게임별 레퍼런스가 여러 개면 목록을 보여 주므로 하나를 골라 `reference_dir`로 넘긴다.

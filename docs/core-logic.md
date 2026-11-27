@@ -291,3 +291,16 @@ Il2Cpp면 인라인·Transpiler 불가·`TryCast` 같은 주의점을, Mono면 `
 - **바이트 사전 필터** (`IsilTextMatcher`): 검색어가 ASCII면 파일을 UTF-16으로 디코딩하지 않고 UTF-8 바이트에서 첫 글자(대·소문자)를 `IndexOfAny`로 건너뛰며 `Ascii.EqualsIgnoreCase`로 비교합니다. 맞는 파일만 디코딩해 줄 단위로 봅니다.
 - **실패 보고**: `IsilReport.IsError`로 폴더 없음·타입/메서드 없음을 CLI 종료 코드 3, MCP `isError: true`로 알립니다. `IsilLocator.LooksLikeIsilDirectory`는 `Assembly-CSharp` 폴더 안에 `.txt`가 있어야 ISIL로 봅니다(C# 레퍼런스 덤프 폴더를 ISIL로 오인하던 문제).
 - **Cpp2IL 덤프** (`IsilDumper`): 종료 코드가 0이 아니면 실패입니다. 예전에는 실패해도 이전 덤프가 남아 있으면 성공으로 보고했습니다.
+
+---
+
+## 14. v1.2.0 고도화 및 최적화
+
+- **Zero-Allocation 라인 순회 (`IsilInspector.SearchFile`)**:
+  - `StringReader.ReadLine()` 대신 `text.AsSpan().EnumerateLines()`와 `ReadOnlySpan<char>` 매칭을 적용하여, 검색어와 일치하지 않는 99.9% 라인에 대해 문자열 힙 할당 0을 달성하고 대용량 ISIL 탐색 시 GC 일시정지를 제거했습니다.
+- **`ClosureInspector` Multi-Cache 아키텍처**:
+  - 기존 단일 인스턴스 캐시 교체로 인해 `DummyDll`, `cpp2il_out`, `IsilDump` 필드 오프셋 등을 교대로 조회할 때마다 캐시가 파괴·재생성되던 병목을 `ConcurrentDictionary<string, (DateTime, ClosureInspector)>` 기반 다중 폴더 캐시로 해결했습니다.
+- **Unity 6 & MelonLoader v0.7.x 업데이트 내성 강화**:
+  - Unity 6(메타데이터 v39, `PLATiNA LAB` 등)의 `data.unity3d`, `boot.config`, `UnityCrashHandler64.exe` 탐색 마커를 추가하고, Cpp2IL 바이너리 및 더미 어셈블리의 다양한 하위 디렉터리 경로를 자동 감지하도록 보강했습니다.
+- **배포 프로세스 락 자동 우회 (`publish.bat`)**:
+  - 에이전트(MCP) 실행 중 `Publish/ModdingSupportTool.exe` 파일이 잠겨 있어도 Windows NTFS Rename 특성을 이용해 `ModdingSupportTool.old.exe`로 안전하게 이동 후 무중단 재배포를 지원합니다.

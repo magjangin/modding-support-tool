@@ -141,6 +141,11 @@ public static class MelonModTemplate
         core.AppendLine("        {");
         core.AppendLine("            LoggerInstance.Msg($\"씬 로드: {sceneName} ({buildIndex})\");");
         core.AppendLine("        }");
+        core.AppendLine();
+        core.AppendLine("        // 필요 시 주석을 해제하여 사용하세요:");
+        core.AppendLine("        // public override void OnLateInitializeMelon() { }");
+        core.AppendLine("        // public override void OnUpdate() { }");
+        core.AppendLine("        // public override void OnApplicationQuit() { }");
         core.AppendLine("    }");
         core.AppendLine("}");
 

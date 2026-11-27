@@ -34,9 +34,15 @@ $exe = ".\Publish\ModdingSupportTool.exe"
 & $exe search "*Score*" --kind method --ns Il2CppAssets --limit 20 --ref ".\Decompiled\MuseDash"
 & $exe type   "KalpaPlayerInputManager" --member "InputInvoke" --ref ".\Decompiled\KALPA"
 
-# 코드 생성
+# 코드 생성 및 클로저/주소 조회
 & $exe patch    "AccountCanvas" "OnBtnLoginClick" --kind postfix --ref ".\Decompiled\MuseDash"
+& $exe closures "AccountCanvas" "OnBtnLoginClick" --dummy "H:\muse dash hwa" --ref ".\Decompiled\MuseDash"
 & $exe template "H:\muse dash hwa" "MyFirstMod" --author "me" --out "D:\Mods\MyFirstMod"
+
+# ISIL 메서드 로직(본문) 분석 (Cpp2IL 연계)
+& $exe dump-isil "H:\muse dash hwa"
+& $exe isil "StageBattleComponent" "GameStart" --isil "H:\muse dash hwa"
+& $exe search-isil "InvokeHideBms" --type "SpecialSongManager" --limit 50
 
 # 에이전트 연동
 & $exe agent install                                   # 감지된 에이전트 전부, 사용자 전역
