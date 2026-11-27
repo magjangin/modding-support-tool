@@ -98,6 +98,7 @@ public partial class MainViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(StartDumpCommand))]
+    [NotifyCanExecuteChangedFor(nameof(StartIsilDumpCommand))]
     [NotifyCanExecuteChangedFor(nameof(CancelDumpCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallAgentCommand))]
     private bool _isBusy;
@@ -315,6 +316,57 @@ public partial class MainViewModel : ViewModelBase
         catch (Exception ex)
         {
             StatusMessage = "덤프 실패";
+            AppendLog($"[오류 발생] {ex.Message}");
+        }
+        finally
+        {
+            IsBusy = false;
+            _cts?.Dispose();
+            _cts = null;
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanStartDump))]
+    private async Task StartIsilDumpAsync()
+    {
+        if (string.IsNullOrWhiteSpace(InputPath))
+        {
+            AppendLog("[경고] 먼저 게임 폴더나 어셈블리 경로를 지정하세요.");
+            return;
+        }
+
+        IsBusy = true;
+        StatusMessage = "ISIL 덤프 진행 중...";
+        _cts = new CancellationTokenSource();
+
+        AppendLog($"[{DateTime.Now:HH:mm:ss}] Cpp2IL ISIL 덤프를 시작합니다...");
+
+        try
+        {
+            await _detectTask;
+            string effectiveGame = _lastPlan?.Game?.Root ?? (Directory.Exists(InputPath) ? InputPath : Path.GetDirectoryName(InputPath) ?? InputPath);
+            string isilOut = Path.Combine(effectiveGame, "IsilDump");
+
+            var result = await Core.Isil.IsilDumper.RunDumpAsync(effectiveGame, isilOut, AppendLog, _cts.Token);
+            StatusMessage = result.Success ? "ISIL 덤프 완료" : "ISIL 덤프 실패";
+            if (result.Success)
+            {
+                AppendLog($"[완료] ISIL 덤프 성공: {result.OutputDirectory} (파일 {result.FileCount:N0}개, {result.Elapsed.TotalSeconds:F1}초)");
+                AppendLog("이제 CLI('isil', 'search-isil') 또는 MCP('inspect_isil_method', 'search_isil')로 메서드 본문/로직을 조회할 수 있습니다.");
+            }
+            else
+            {
+                AppendLog($"[실패] {result.Problem}");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = "작업 취소됨";
+            AppendLog("[알림] ISIL 덤프 작업이 취소되었습니다.");
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = "ISIL 덤프 실패";
             AppendLog($"[오류 발생] {ex.Message}");
         }
         finally

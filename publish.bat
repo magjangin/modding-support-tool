@@ -11,9 +11,8 @@ set "PUBLISH_DIR=%SCRIPT_DIR%Publish"
 echo ===================================================
 echo   Modding Support Tool - 릴리즈 게시(Publish) 시작
 echo ===================================================
-echo ※ 주의: Antigravity(AGY)나 Claude Code가 켜져 있으면
-echo    MCP 서버 프로세스가 ModdingSupportTool.exe를 잡고 있어
-echo    배포 실패(액세스 거부)가 날 수 있으니 미리 종료해 주세요!
+echo ※ 실행 중인 프로세스 잠금 자동 우회(Rename) 지원.
+echo    배포 완료 후 새 기능을 MCP에 반영하려면 에디터를 재시작해 주세요.
 echo.
 echo 프로젝트: %PROJ_PATH%
 echo 출력위치: %PUBLISH_DIR%
