@@ -174,6 +174,7 @@ public partial class MainViewModel : ViewModelBase
     private async Task DetectBackendAsync(string path, bool debounce)
     {
         _detectCts?.Cancel();
+        _detectCts?.Dispose();
         var cts = new CancellationTokenSource();
         _detectCts = cts;
 
@@ -196,6 +197,12 @@ public partial class MainViewModel : ViewModelBase
         catch (OperationCanceledException)
         {
             // 더 새로운 입력이 들어와서 이 판별은 버린다.
+        }
+        catch (Exception ex)
+        {
+            DetectedBackend = UnityBackend.Unknown;
+            DetectedBackendText = "판별 실패";
+            DetectionReasonText = ex.Message;
         }
     }
 
@@ -470,7 +477,7 @@ public partial class MainViewModel : ViewModelBase
         {
             try
             {
-                Process.Start(new ProcessStartInfo
+                using var _ = Process.Start(new ProcessStartInfo
                 {
                     FileName = path,
                     UseShellExecute = true
