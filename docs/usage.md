@@ -62,18 +62,21 @@ ModdingSupportTool.exe detect "H:\muse dash hwa"
 ModdingSupportTool.exe refs ".\Decompiled\MuseDash"
 ModdingSupportTool.exe search "PlayerController" --ref ".\Decompiled\MuseDash"
 ModdingSupportTool.exe search "*Score*" --kind method --ns Il2CppAssets --ref ".\Decompiled\MuseDash"
+ModdingSupportTool.exe search "MoveNext" --include-generated --ref ".\Decompiled\MuseDash"
 ModdingSupportTool.exe type "AccountCanvas" --member "OnBtnLoginClick" --ref ".\Decompiled\MuseDash"
 ModdingSupportTool.exe patch "AccountCanvas" "OnBtnLoginClick" --kind postfix --ref ".\Decompiled\MuseDash"
 ModdingSupportTool.exe closures "AccountCanvas" "OnBtnLoginClick" --dummy "H:\muse dash hwa" --ref ".\Decompiled\MuseDash"
 ModdingSupportTool.exe template "H:\muse dash hwa" "MyFirstMod" --author "me" --out "D:\Mods\MyFirstMod"
 ```
 
-### 훅이 안 잡힐 때: `closures` (Il2Cpp)
-기본 덤프(Il2CppInterop 시그니처)만으로 대부분의 Harmony 패치를 만들 수 있습니다. 다음 경우에만 `closures`로 DummyDll의 주소 정보를 봅니다.
+### 훅이 안 잡힐 때: 2단계 에스컬레이션과 `closures` (Mono / Il2Cpp)
+기본 덤프와 `search`(기본적으로 컴파일러 생성 람다·클로저·상태 머신 제외)만으로 대부분의 Harmony 패치를 만들 수 있습니다. `type`/`patch`에서 코루틴·람다가 감지되어 에스컬레이션 힌트가 뜨거나 아래 상황일 때 `closures`로 분석한 뒤 `patch`에 람다·`MoveNext` 이름을 그대로 넘겨 전용 패치 코드를 생성합니다.
 
-- 패치가 엉뚱한 곳에서도 실행된다 → `⚠ ICF`: 링커가 같은 기계어를 한 주소로 합쳤고, Il2CppInterop 패치는 그 네이티브 주소에 걸립니다.
-- 코루틴/async 메서드를 패치했는데 본문이 안 잡힌다 → `→ 본문은 <X>d__N.MoveNext`와 상태·지역 변수 필드 오프셋.
-- 람다·로컬 함수를 패치하고 싶다 → Harmony에 쓸 실제 Interop 이름. 람다는 `__c__DisplayClass2_0._Method_b__0`, 로컬 함수(`<X>g__Name|N_M`)는 Il2CppInterop이 `Method_Private_Void_String_PDM_0`처럼 **시그니처 기반 이름으로 바꾸므로** 표시된 이름을 그대로 씁니다.
+- **Mono**: `*_Data/Managed`에서 람다·클로저·코루틴의 IL 요약(호출·문자열·필드·분기)을 뽑고, `patch`가 `TargetMethod()` + 업데이트 내성 동적 탐색 폴백 코드를 생성합니다.
+- **Il2Cpp**:
+  - 패치가 엉뚱한 곳에서도 실행된다 → `⚠ ICF`: 링커가 같은 기계어를 한 주소로 합쳤고, Il2CppInterop 패치는 그 네이티브 주소에 걸립니다(`patch`가 ICF 가드 추가).
+  - 코루틴/async 메서드를 패치했는데 본문이 안 잡힌다 → `→ 본문은 <X>d__N.MoveNext`와 상태·지역 변수 필드 오프셋(`patch`가 `__state` 추적 템플릿 생성).
+  - 람다·로컬 함수를 패치하고 싶다 → Harmony에 쓸 실제 Interop 이름(개명된 `Method_Private_..._0` 포함)과 ISIL 한 줄 요약. Interop에 미노출된 메서드는 `patch`가 `NativeHook` 템플릿을 생성합니다.
 
 `--dummy`에는 게임 폴더를 넣는 것을 권장합니다. MelonLoader가 만든 `MelonLoader/Dependencies/Il2CppAssemblyGenerator/Cpp2IL/cpp2il_out`을 찾고, 옆의 `MelonLoader/Il2CppAssemblies`에서 메서드 토큰으로 실제 Interop 이름을 확정합니다(`Il2CppAssemblies에서 확인`). Il2CppDumper 출력의 `DummyDll` 폴더만 넣으면 이름은 규칙 추정이며, 로컬 함수에는 `⚠ 추정` 경고가 붙습니다(실제 이름과 거의 다름). 이때 같은 게임의 덤프(`--ref`, 생략하면 `reference.json`의 게임 루트가 같은 덤프)가 있으면 람다 이름은 확인됩니다.
 

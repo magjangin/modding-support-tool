@@ -50,12 +50,19 @@ public sealed class ReferenceType
 
 public sealed class ReferenceMember
 {
+    private static readonly Regex CompilerGeneratedMemberPattern = new(
+        @"^<|_[bg]__\d+(_\d+)?($|_)|^Method_(Public|Private|Internal|Protected)_(Static_)?.*_PDM_\d+$",
+        RegexOptions.CultureInvariant);
+
     public required ReferenceType Owner { get; init; }
     public required string Name { get; init; }
     public required MemberKind Kind { get; init; }
     public required string Signature { get; init; }
     public required int Line { get; init; }
     public bool IsStatic { get; init; }
+
+    /// <summary>컴파일러가 만든 람다·로컬 함수·Il2CppInterop 개명 멤버 여부.</summary>
+    public bool IsCompilerGenerated => CompilerGeneratedMemberPattern.IsMatch(Name);
 }
 
 public sealed record SearchHit(ReferenceType Type, ReferenceMember? Member, int Score);
@@ -238,15 +245,29 @@ public sealed class ReferenceIndex
         return Array.Empty<ReferenceType>();
     }
 
-    public IReadOnlyList<SearchHit> Search(string query, SearchScope scope = SearchScope.All, string? namespaceFilter = null, int limit = 30)
+    public IReadOnlyList<SearchHit> Search(string query, SearchScope scope = SearchScope.All, string? namespaceFilter = null, int limit = 30, bool includeGenerated = false) =>
+        Search(query, scope, namespaceFilter, limit, includeGenerated, out _);
+
+    public IReadOnlyList<SearchHit> Search(string query, SearchScope scope, string? namespaceFilter, int limit, bool includeGenerated, out int skippedGenerated)
     {
+        skippedGenerated = 0;
         var matcher = QueryMatcher.Create(query);
         if (matcher == null) return Array.Empty<SearchHit>();
+
+        // 사용자가 직접 람다/클로저/상태머신 키워드를 검색하면 필터를 자동 해제한다.
+        bool allowGenerated = includeGenerated || LooksLikeGeneratedQuery(query);
 
         var hits = new List<SearchHit>();
         foreach (var type in Types)
         {
             if (namespaceFilter != null && !type.Namespace.StartsWith(namespaceFilter, StringComparison.OrdinalIgnoreCase)) continue;
+
+            bool typeGen = type.IsCompilerGenerated;
+            if (typeGen && !allowGenerated)
+            {
+                if (MatchesSkippedGenerated(matcher, type, scope)) skippedGenerated++;
+                continue;
+            }
 
             if (scope is SearchScope.All or SearchScope.Types)
             {
@@ -259,8 +280,15 @@ public sealed class ReferenceIndex
             foreach (var member in type.Members)
             {
                 if (!InScope(member.Kind, scope)) continue;
+                bool memberGen = member.IsCompilerGenerated;
+                if (memberGen && !allowGenerated)
+                {
+                    if (matcher.Score(member.Name) > 0 || matcher.Score(type.DisplayName + "." + member.Name) > 0) skippedGenerated++;
+                    continue;
+                }
+
                 int score = Math.Max(matcher.Score(member.Name), matcher.Score(type.DisplayName + "." + member.Name));
-                if (score > 0) hits.Add(new SearchHit(type, member, score - Penalty(type)));
+                if (score > 0) hits.Add(new SearchHit(type, member, score - Penalty(type) - (memberGen ? 30 : 0)));
             }
         }
 
@@ -271,6 +299,70 @@ public sealed class ReferenceIndex
             .ThenBy(h => h.Type.FullName, StringComparer.Ordinal)
             .Take(Math.Max(1, limit))
             .ToList();
+    }
+
+    private static bool LooksLikeGeneratedQuery(string query) =>
+        query.Contains('<') ||
+        query.Contains("__c", StringComparison.OrdinalIgnoreCase) ||
+        query.Contains("DisplayClass", StringComparison.OrdinalIgnoreCase) ||
+        query.Contains("b__", StringComparison.OrdinalIgnoreCase) ||
+        query.Contains("g__", StringComparison.OrdinalIgnoreCase) ||
+        query.Contains("d__", StringComparison.OrdinalIgnoreCase) ||
+        query.Contains("_PDM_", StringComparison.OrdinalIgnoreCase) ||
+        query.Equals("MoveNext", StringComparison.OrdinalIgnoreCase);
+
+    private static bool MatchesSkippedGenerated(QueryMatcher matcher, ReferenceType type, SearchScope scope)
+    {
+        if (scope is SearchScope.All or SearchScope.Types)
+        {
+            if (matcher.Score(type.DisplayName) > 0 || matcher.Score(type.FullName) > 0 || matcher.Score(type.Name) > 0) return true;
+        }
+        if (scope == SearchScope.Types) return false;
+        foreach (var member in type.Members)
+        {
+            if (!InScope(member.Kind, scope)) continue;
+            if (matcher.Score(member.Name) > 0 || matcher.Score(type.DisplayName + "." + member.Name) > 0) return true;
+        }
+        return false;
+    }
+
+    /// <summary>소유 타입(및 선택적으로 특정 메서드)에 딸린 컴파일러 생성 중첩 타입·람다 멤버 수를 센다.</summary>
+    public int CountRelatedGenerated(ReferenceType owner, string? methodName = null)
+    {
+        int count = 0;
+        string nestedPrefix = owner.FullName + ".";
+        string? mangledMethod = string.IsNullOrWhiteSpace(methodName) ? null : "_" + methodName.Trim() + "_";
+        string? rawMethod = string.IsNullOrWhiteSpace(methodName) ? null : "<" + methodName.Trim() + ">";
+
+        foreach (var member in owner.Members)
+        {
+            if (!member.IsCompilerGenerated) continue;
+            if (mangledMethod == null ||
+                member.Name.Contains(mangledMethod, StringComparison.OrdinalIgnoreCase) ||
+                member.Name.Contains(rawMethod!, StringComparison.OrdinalIgnoreCase))
+            {
+                count++;
+            }
+        }
+
+        foreach (var t in Types)
+        {
+            if (!t.IsCompilerGenerated) continue;
+            if (!t.FullName.StartsWith(nestedPrefix, StringComparison.Ordinal)) continue;
+            if (mangledMethod == null)
+            {
+                count++;
+                continue;
+            }
+            if (t.Name.Contains(mangledMethod, StringComparison.OrdinalIgnoreCase) ||
+                t.Name.Contains(rawMethod!, StringComparison.OrdinalIgnoreCase) ||
+                t.Members.Any(m => m.Name.Contains(mangledMethod, StringComparison.OrdinalIgnoreCase) || m.Name.Contains(rawMethod!, StringComparison.OrdinalIgnoreCase)))
+            {
+                count++;
+            }
+        }
+
+        return count;
     }
 
     // 컴파일러 생성 타입은 모드에서 거의 쓰지 않으므로 결과 뒤로 보낸다. (지우지는 않는다: 코루틴 MoveNext 패치 등에 필요할 수 있음)

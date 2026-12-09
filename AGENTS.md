@@ -7,7 +7,7 @@ MelonLoader 모드(DLL) 작성용 C# 레퍼런스 생성기(Unity Mono / Il2Cpp)
 ## 항상 지킬 불변식 (Always-On Invariants)
 
 1. **기본 덤프는 `Il2CppInterop`(`Il2Cpp…`) 이름 유지**: 모드 코드와 `generate_harmony_patch` 호환성을 위해 `DummyDll` 원래 이름으로 바꾸지 않는다.
-2. **주소(`closures`)·ICF·본문(`isil`)은 기본 덤프에서 분리**: 전체 덤프에 RVA/ICF를 붙이면 공용 코드 경고가 수천 줄 생기고, ISIL을 섞으면 C# 스켈레톤 컴파일이 깨진다.
+2. **주소(`closures`)·ICF·본문(`isil`)은 기본 덤프에서 분리 & 2단계 에스컬레이션**: 전체 덤프에 RVA/ICF를 붙이면 공용 코드 경고가 수천 줄 생기고, ISIL을 섞으면 C# 스켈레톤 컴파일이 깨진다. `search_reference`는 기본적으로 컴파일러 생성 람다·클로저·상태 머신을 제외한 깔끔한 1차 결과를 반환하며, `read_reference_type`·`generate_harmony_patch`에서 코루틴/람다가 감지되면 에스컬레이션 힌트를 안내한다. 2단계 진입 시 `inspect_closures`(Mono `Managed` IL 요약 + Il2Cpp `DummyDll`/ISIL 요약) → `generate_harmony_patch`(Mono `TargetMethod`+동적 폴백, Il2Cpp 개명·ICF 가드·`MoveNext` `__state`·`NativeHook`)로 이어진다.
 3. **Interop 이름 확인 우선순위**: ① `Il2CppAssemblies` 토큰 매핑(`InteropTokenMap`) ② 같은 게임(`reference.json`의 `GameRoot` 일치) 레퍼런스 ③ 규칙 추정(`⚠ 추정`). 다른 게임 덤프로 교차 확인 금지.
 4. **ISIL 판정·탐색 규칙**: `IsilLocator`는 `Assembly-CSharp` 폴더 내 `.txt` 존재로만 ISIL을 판정하고, `IsilDumper`는 출력 폴더가 아니라 `Cpp2IL` 종료 코드로 성공을 판정한다.
 5. **결정적 검색·비동기 MCP**: `search-isil`은 PLINQ `AsOrdered().Take(limit+1)`로 결과를 고정하고, `McpServer.RunAsync`는 줄마다 `Task.Run(HandleLineAsync)`로 읽기 루프 차단을 막는다.

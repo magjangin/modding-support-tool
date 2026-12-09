@@ -150,7 +150,8 @@ internal static class McpTools
             Name = "search_reference",
             Title = "레퍼런스 검색",
             Description = "덤프된 레퍼런스에서 타입·메서드·프로퍼티·필드를 이름으로 찾아 한 줄 시그니처와 파일:줄을 돌려줍니다. " +
-                          "'Type.Member' 형태, 공백으로 구분한 여러 단어(모두 포함), '*'/'?' 와일드카드를 지원합니다. 파일을 직접 grep하는 것보다 토큰이 훨씬 적게 듭니다.",
+                          "기본적으로 컴파일러 생성 람다·클로저·상태 머신을 제외한 깔끔한 1차 탐색 결과를 반환합니다(제외 건수가 있으면 하단에 안내). " +
+                          "'Type.Member' 형태, 공백으로 구분한 여러 단어(모두 포함), '*'/'?' 와일드카드를 지원합니다.",
             ReadOnly = true,
             Properties = new[]
             {
@@ -158,9 +159,10 @@ internal static class McpTools
                 new McpProperty("kind", "string", "결과 종류 필터", Enum: new[] { "all", "type", "member", "method", "property", "field" }),
                 new McpProperty("namespace", "string", "이 네임스페이스로 시작하는 타입만"),
                 new McpProperty("limit", "integer", "최대 결과 수 (기본 30, 최대 200)"),
+                new McpProperty("include_generated", "boolean", "컴파일러 생성 람다·클로저·상태 머신도 결과에 포함 (기본 false, 1차 깔끔한 탐색 우선)"),
                 new McpProperty("reference_dir", "string", RefDirDescription)
             },
-            Handler = (a, _) => Task.FromResult(toolkit.Search(a.Required("query"), a.String("reference_dir"), a.String("kind"), a.String("namespace"), a.Int("limit", 30)))
+            Handler = (a, _) => Task.FromResult(toolkit.Search(a.Required("query"), a.String("reference_dir"), a.String("kind"), a.String("namespace"), a.Int("limit", 30), a.Bool("include_generated", false)))
         },
         new()
         {
@@ -184,32 +186,33 @@ internal static class McpTools
             Name = "generate_harmony_patch",
             Title = "Harmony 패치 생성",
             Description = "레퍼런스의 실제 시그니처(파라미터 이름·타입·ref/out·static·오버로드)로 MelonLoader 모드용 HarmonyX Prefix/Postfix 패치 클래스를 만듭니다. " +
-                          "메서드·프로퍼티(getter/setter)·생성자(.ctor)를 지원하고 Il2Cpp/Mono별 주의점을 함께 알려 줍니다.",
+                          "먼저 일반 메서드·프로퍼티·생성자 패치를 시도하고, 람다·클로저·코루틴(MoveNext)·로컬 함수로 전환한 경우에는 해당 이름을 그대로 넘기면 " +
+                          "Mono(TargetMethod + 업데이트 내성 동적 폴백), Il2Cpp(Interop 개명 이름·ICF 가드·MoveNext __state), Il2Cpp 미노출 시 NativeHook 템플릿까지 자동 생성합니다.",
             ReadOnly = true,
             Properties = new[]
             {
-                new McpProperty("type", "string", "대상 타입 이름", Required: true),
-                new McpProperty("method", "string", "대상 메서드/프로퍼티 이름 (생성자는 .ctor)", Required: true),
+                new McpProperty("type", "string", "대상 타입 이름 (람다/클로저는 소유 타입 또는 중첩 클로저 타입 이름)", Required: true),
+                new McpProperty("method", "string", "대상 메서드/프로퍼티/람다 이름 (생성자는 .ctor, 코루틴은 MoveNext)", Required: true),
                 new McpProperty("patch", "string", "만들 패치 종류", Enum: new[] { "both", "prefix", "postfix" }),
+                new McpProperty("dummy_path", "string", "람다/클로저 패치 생성 시 게임 폴더(Mono Managed / Il2Cpp cpp2il_out) 또는 DummyDll 폴더. 생략하면 레퍼런스의 게임 루트"),
                 new McpProperty("reference_dir", "string", RefDirDescription)
             },
-            Handler = (a, _) => Task.FromResult(toolkit.HarmonyPatch(a.Required("type"), a.Required("method"), a.String("reference_dir"), a.String("patch")))
+            Handler = (a, _) => Task.FromResult(toolkit.HarmonyPatch(a.Required("type"), a.Required("method"), a.String("reference_dir"), a.String("patch"), a.String("dummy_path")))
         },
         new()
         {
             Name = "inspect_closures",
-            Title = "람다·클로저·코루틴 주소 조회 (Il2Cpp)",
-            Description = "기본 레퍼런스로 Harmony 패치를 걸었는데 훅이 안 잡히거나 엉뚱한 곳에서도 불릴 때 쓰세요. " +
-                          "MelonLoader가 만든 Cpp2IL DummyDll(또는 Il2CppDumper DummyDll)에서 메서드에 딸린 람다(<X>b__N)·클로저(DisplayClass)·" +
-                          "코루틴/async 상태 머신(MoveNext)·로컬 함수를 찾아 RVA, 같은 기계어를 공유하는(ICF) 다른 메서드, 캡처 변수 오프셋, " +
-                          "Harmony에 쓸 Il2CppInterop 이름을 돌려줍니다. 로컬 함수는 Interop에서 Method_Internal_..._0 같은 시그니처 기반 이름으로 바뀌므로 " +
-                          "dummy_path에 게임 폴더를 주면 Il2CppAssemblies에서 토큰으로 실제 이름을 확정합니다. Il2Cpp 전용이며 메서드 본문은 보여 주지 않습니다.",
+            Title = "람다·클로저·코루틴 분석 (Mono/Il2Cpp)",
+            Description = "1단계(깔끔한 기본 레퍼런스) 일반 메서드 패치로 원하는 지점이 안 잡힐 때, 사용자에게 람다·클로저·코루틴 후킹으로 전환하겠다고 안내한 뒤 쓰세요. " +
+                          "Il2Cpp(DummyDll/cpp2il_out + IsilDump 요약)와 Mono(*_Data/Managed + IL 호출/문자열/필드 요약) 모두 지원합니다. " +
+                          "메서드에 딸린 람다(<X>b__N)·클로저(DisplayClass)·코루틴/async 상태 머신(MoveNext)·로컬 함수를 찾아 동작 요약, 캡처 필드, " +
+                          "Il2Cpp RVA·ICF 공유 주소·Interop 실제 개명 이름(Method_Internal_..._0), Mono Harmony TargetMethod 경로를 돌려줍니다.",
             ReadOnly = true,
             Properties = new[]
             {
                 new McpProperty("type", "string", "소유 타입 이름 (원래 이름, Il2Cpp.Foo 같은 Interop 이름, 또는 'Type.Method')", Required: true),
                 new McpProperty("method", "string", "원래 메서드 이름. 주면 그 메서드에서 생긴 것만 (생략하면 타입 전체)"),
-                new McpProperty("dummy_path", "string", "게임 폴더(MelonLoader cpp2il_out 자동 탐색) 또는 DummyDll 폴더. 생략하면 레퍼런스의 게임 루트"),
+                new McpProperty("dummy_path", "string", "게임 폴더(Il2Cpp cpp2il_out 또는 Mono Managed 자동 탐색) 또는 DummyDll/Managed 폴더. 생략하면 레퍼런스의 게임 루트"),
                 new McpProperty("assembly", "string", "타입이 있는 어셈블리 (기본: Assembly-CSharp 우선, 없으면 전체)"),
                 new McpProperty("max_chars", "integer", "최대 글자 수 (기본 40000)"),
                 new McpProperty("reference_dir", "string", RefDirDescription + " Interop 이름 확인에 씁니다.")

@@ -102,6 +102,48 @@ private static bool BeforeDie() => false; // 죽지 않게
 - `__instance`, 파라미터는 Il2CppInterop 프록시 객체다. 하위 타입으로 바꿀 땐 `TryCast<T>()`를 쓴다 (C# `as`/`is` 대신).
 - 매 프레임 호출되는 메서드(`Update` 등)에 무거운 패치를 걸면 네이티브↔관리 전환 비용으로 프레임이 떨어진다.
 
+## 람다·클로저·코루틴·로컬 함수 패치 (2차 에스컬레이션)
+
+처음에는 항상 깔끔한 일반 메서드 패치를 먼저 시도한다. 일반 메서드만으로는 본문(코루틴/async)이나 콜백(람다)이 안 잡힐 때만 사용자에게 안내한 뒤 `inspect_closures(type, method)` → `generate_harmony_patch(type, method)` 순서로 전환한다.
+
+### Mono 람다/클로저 (`TargetMethod` + 업데이트 내성 동적 폴백)
+- `<>c__DisplayClass12_0`, `<Start>b__0` 같은 이름은 C# 식별자로 쓸 수 없고, 게임 업데이트 시 번호가 밀릴 수 있다.
+- `generate_harmony_patch`가 아래처럼 정확한 이름 조회 + 부모 메서드 접두사/파라미터 수 기반 동적 폴백을 함께 생성해 준다.
+
+```csharp
+[HarmonyPatch]
+internal static class Foo_Start_Lambda_Patch
+{
+    private static MethodBase TargetMethod()
+    {
+        var owner = typeof(Foo);
+        var nested = AccessTools.Inner(owner, "<>c__DisplayClass12_0");
+        var exact = nested != null ? AccessTools.Method(nested, "<Start>b__0", Type.EmptyTypes) : null;
+        if (exact != null) return exact;
+
+        // 업데이트로 컴파일러 번호가 밀렸을 때 동적 폴백
+        return owner.GetNestedTypes(AccessTools.all)
+            .Where(x => x.Name.StartsWith("<>c", StringComparison.Ordinal))
+            .SelectMany(x => x.GetMethods(AccessTools.allDeclared))
+            .FirstOrDefault(m => m.Name.StartsWith("<Start>", StringComparison.Ordinal) && m.GetParameters().Length == 0);
+    }
+
+    private static void Postfix(object __instance)
+    {
+        var owner = Traverse.Create(__instance).Field("<>4__this").GetValue<Foo>();
+    }
+}
+```
+
+### 코루틴 / async (`MoveNext` + `__state`)
+- 원래 코루틴/async 메서드를 패치하면 상태 머신 생성 시점만 잡힌다. 본문 실행은 상태 머신의 `MoveNext`를 패치한다.
+- `Prefix`에서 진입 전 `<>1__state`(Il2Cpp는 `__instance.__1__state`)를 `out int __state`에 저장하고, `Postfix`에서 `__state` 값으로 특정 `yield`/`await` 직후를 분기한다.
+
+### Il2Cpp 개명된 로컬 함수 / ICF / 미노출(`✗`)
+- 로컬 함수(`<X>g__Local|5_0`)는 Il2CppInterop에서 `Method_Internal_..._PDM_0`으로 개명되므로 `inspect_closures`가 `Il2CppAssemblies에서 확인`으로 준 이름을 그대로 쓴다.
+- `⚠ ICF` 경고가 뜬 메서드는 여러 메서드가 같은 네이티브 주소를 공유하므로 `__instance` 타입/호출 문맥을 반드시 거른다.
+- `✗ Il2CppAssemblies에 없음`으로 나오면 Harmony 대신 `generate_harmony_patch`가 만들어 주는 `MelonLoader.NativeUtils.NativeHook<T>` + RVA 템플릿을 쓰거나, 상위 호출자를 패치한다.
+
 ## 자주 나는 오류
 
 | 증상 | 원인 / 해결 |

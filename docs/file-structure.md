@@ -67,8 +67,9 @@
 - `Reference/`
   - [`ReferenceManifest.cs`](../ModdingSupportTool/Core/Reference/ReferenceManifest.cs) — `reference.json` 읽기/기록
   - [`ReferenceIndex.cs`](../ModdingSupportTool/Core/Reference/ReferenceIndex.cs) — Roslyn 색인, 검색 점수, 타입 노드 찾기
-  - [`HarmonyPatchGenerator.cs`](../ModdingSupportTool/Core/Reference/HarmonyPatchGenerator.cs) — 실제 시그니처 기반 HarmonyX 패치 생성
-  - [`ClosureInspector.cs`](../ModdingSupportTool/Core/Reference/ClosureInspector.cs) — DummyDll(Cpp2IL/Il2CppDumper)에서 람다·클로저·코루틴의 RVA, ICF 공유 주소, Interop 이름 조회 (`closures` / `inspect_closures`)
+  - [`HarmonyPatchGenerator.cs`](../ModdingSupportTool/Core/Reference/HarmonyPatchGenerator.cs) — 실제 시그니처 기반 HarmonyX 패치 생성 및 람다·클로저·코루틴(`MoveNext`)·`NativeHook` 전용 패치 생성
+  - [`ClosureInspector.cs`](../ModdingSupportTool/Core/Reference/ClosureInspector.cs) — Mono(`Managed` IL 요약)와 Il2Cpp DummyDll(Cpp2IL/Il2CppDumper, ISIL 요약)에서 람다·클로저·코루틴의 RVA, ICF 공유 주소, Interop 이름 조회 (`closures` / `inspect_closures`)
+  - [`MonoIlSummarizer.cs`](../ModdingSupportTool/Core/Reference/MonoIlSummarizer.cs) — Mono 어셈블리 IL 메타데이터에서 람다·코루틴의 호출·문자열·필드·switch 분기를 한 줄로 요약
   - [`InteropTokenMap.cs`](../ModdingSupportTool/Core/Reference/InteropTokenMap.cs) — Il2CppAssemblies 정적 생성자 IL에서 원래 메서드 토큰 → 실제 Interop 메서드 이름 (로컬 함수의 `Method_…` 개명 대응)
   - [`MelonModTemplate.cs`](../ModdingSupportTool/Core/Reference/MelonModTemplate.cs) — MelonLoader 모드 `.csproj` + `Core.cs` 생성
 - `Isil/` (Cpp2IL ISIL 메서드 본문 — `dump-isil` / `isil` / `search-isil`)

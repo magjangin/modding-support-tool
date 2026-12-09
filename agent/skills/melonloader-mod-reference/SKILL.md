@@ -36,7 +36,7 @@ MCP 도구(`modding-support-tool` 서버)가 보이면 그것을 쓴다. 안 보
 | 검색 | `search_reference(query, kind)` | `search <이름> --kind method --ref <출력>` |
 | 선언/본문 읽기 | `read_reference_type(type, member)` | `type <타입> --member <멤버> --ref <출력>` |
 | Harmony 패치 | `generate_harmony_patch(type, method)` | `patch <타입> <메서드> --ref <출력>` |
-| 람다·코루틴 주소 (Il2Cpp) | `inspect_closures(type, method)` | `closures <타입> <메서드> --dummy <게임폴더>` |
+| 람다·클로저·코루틴 분석 (Mono/Il2Cpp) | `inspect_closures(type, method)` | `closures <타입> <메서드> --dummy <게임폴더>` |
 | ISIL 본문 덤프 (Il2Cpp 로직) | `dump_game_isil(game_path)` | `dump-isil <게임폴더> [-o <출력>]` |
 | 메서드 ISIL·오프셋 읽기 | `inspect_isil_method(type, method)` | `isil <타입> [메서드] [--isil <게임폴더>]` |
 | ISIL 전역 검색 (대소문자 무시·정규식 아님) | `search_isil(query, type_filter)` | `search-isil <검색어> [--type <타입>] [--limit N]` |
@@ -51,18 +51,20 @@ CLI 명령 예와 출력 해석: [references/workflow.md](references/workflow.md
      게임을 한 번 실행해 달라고 한다. 그 전에는 덤프할 수 없다.
 2. **덤프** — `dump_game_reference(game_path=<게임 루트>)`. 결과 폴더가 이후 호출의 기본 레퍼런스가 된다.
    - Il2Cpp: 시그니처 스켈레톤만 있다(메서드 본문 없음). Mono: 전체 소스 + 본문을 뺀 `_Outline`.
-3. **탐색** — 덤프 폴더를 통째로 읽거나 grep 하지 말고 `search_reference`로 좁힌다.
+3. **1차 탐색 (깔끔한 기본 덤프 우선)** — 덤프 폴더를 통째로 읽거나 grep 하지 말고 `search_reference`로 좁힌다.
+   - `search_reference`는 기본적으로 컴파일러 생성 람다·클로저·상태 머신을 제외한 깔끔한 결과만 돌려준다. **처음부터 람다를 뒤지지 말고 일반 메서드 진입점부터 찾는다.**
    - 진입점 후보: 싱글턴(`Instance`), `*Manager`/`*Controller`, `MonoBehaviour`의 `Awake/Start/Update`,
      UI 핸들러(`OnBtn*Click`), 이벤트(`On*`).
    - 타입 전체 시그니처는 `read_reference_type(type)`, 특정 메서드 로직(Mono)은 `read_reference_type(type, member)`.
 4. **프로젝트** — `generate_melon_mod_project(game_path, mod_name, output_dir)`로 `.csproj`와 `Core.cs`를 만든다.
    참조 경로·TargetFramework·`MelonGame` 값은 게임 폴더에서 읽어 채워진다. 설명: [references/project-setup.md](references/project-setup.md)
-5. **패치** — `generate_harmony_patch(type, method)`가 만든 클래스를 프로젝트에 넣고 Prefix/Postfix 안을 채운다.
+5. **1차 패치 시도 → 필요 시 2차 람다·클로저 에스컬레이션** — 먼저 일반 메서드에 대해 `generate_harmony_patch(type, method)`로 깔끔한 패치를 시도한다.
    패턴과 함정: [references/harmony-patterns.md](references/harmony-patterns.md)
    - Il2Cpp라면 반드시 [references/il2cpp-interop.md](references/il2cpp-interop.md)를 읽는다 (캐스팅, 컬렉션, 델리게이트, 컴포넌트 주입).
-   - Il2Cpp에서 패치가 엉뚱한 곳에서도 불리거나, 코루틴 본문이 안 잡히거나, 람다·로컬 함수를 패치해야 하면 `inspect_closures(type, method)`로
-     공유 주소(ICF), 상태 머신 `MoveNext`, 실제 Interop 이름을 확인한다. 처음부터 부를 필요는 없다.
-     로컬 함수(`<X>g__Name|N_M`)는 Interop에서 `Method_Internal_..._0` 같은 이름으로 바뀌므로, 이름을 지어내지 말고 이 도구가 `Il2CppAssemblies에서 확인`으로 준 이름을 쓴다.
+   - **에스컬레이션 규칙 (중요)**: 일반 메서드 패치로 원하는 지점이 안 잡히거나(코루틴/async 본문, 버튼·DOTween·UniTask·LINQ 콜백 람다, 로컬 함수, ICF 공유 주소 등), `read_reference_type`/`generate_harmony_patch`가 `[람다·클로저 에스컬레이션 힌트]`를 표시해 람다/클로저 후킹이 답이라고 판단되면:
+     1. 먼저 사용자에게 **"일반 메서드 패치만으로는 원하는 지점이 안 잡혀서 람다/클로저/코루틴 후킹이 답입니다. `inspect_closures`로 분석해서 람다 패치로 진행하겠습니다."**라고 안내한다.
+     2. `inspect_closures(type, method)`를 호출해 Mono/Il2Cpp 람다·동작 요약(IL/ISIL)·캡처 필드·ICF·실제 Interop 개명 이름(`Method_Internal_..._0`)을 확인한다.
+     3. 확인한 람다·클로저·`MoveNext` 이름을 `generate_harmony_patch(type, method)`에 그대로 넘겨 전용 패치 코드(Mono `TargetMethod` + 업데이트 내성 동적 폴백 / Il2Cpp 개명 이름·ICF 가드·`MoveNext` `__state` / Il2Cpp 미노출 시 `NativeHook`)를 생성한다.
 6. **빌드** — 모드 프로젝트 폴더에서 `dotnet build -c Release`. 모르는 타입 오류가 나면 `search_reference`로
    네임스페이스를 찾아 `using`을 고친다.
 7. **배포/검증** — 게임 `Mods` 폴더 복사(`-p:CopyToMods=true`)나 게임 실행은 **사용자 확인 후** 한다.

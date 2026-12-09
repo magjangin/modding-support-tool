@@ -12,10 +12,37 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using ModdingSupportTool.Core.Detection;
+using ModdingSupportTool.Core.Isil;
 
 namespace ModdingSupportTool.Core.Reference;
 
 public sealed record ClosureReport(string Text, bool IsError = false);
+
+/// <summary>패치 생성기(HarmonyPatchGenerator)가 람다·클로저·코루틴·로컬 함수 패치를 만들 때 쓰는 구조화 정보.</summary>
+public sealed record ClosureTargetInfo(
+    bool IsMono,
+    string AssemblyName,
+    string OwnerNamespace,
+    string OwnerDisplayName,
+    string DeclaringFullName,
+    string DeclaringDisplayName,
+    string? NestedTypeName,
+    string OriginalMethodName,
+    string? ParentMethodName,
+    string? InteropTypeName,
+    string? InteropMethodName,
+    bool MissingInInterop,
+    bool RenamedInInterop,
+    string ReturnType,
+    IReadOnlyList<(string Name, string Type, string RefKind)> Parameters,
+    bool IsStatic,
+    bool IsStateMachine,
+    string? StateMachineKind,
+    string? Rva,
+    int IcfSharingCount,
+    IReadOnlyList<string> IcfPeers,
+    IReadOnlyList<(string Name, string Type, string? Offset)> CapturedFields,
+    MethodBodySummary? BodySummary);
 
 /// <summary>Il2CppInterop 레퍼런스에서 이름을 찾은 결과. TypeResolved인데 Name이 없으면 Interop 어셈블리에 그 멤버가 없다는 뜻이다.</summary>
 public readonly record struct InteropLookup(string? Name, bool TypeResolved);
@@ -68,10 +95,16 @@ public sealed class ClosureInspector : IDisposable
 
     public string Directory { get; }
     public string Flavor { get; }
+    public bool IsMono => Flavor == "Mono";
 
     // 같은 게임의 MelonLoader/Il2CppAssemblies. 있으면 토큰으로 실제 Interop 이름을 찾는다.
     private readonly string? _interopDirectory;
     private readonly Dictionary<string, InteropTokenMap?> _interopMaps = new(StringComparer.OrdinalIgnoreCase);
+
+    // Mono IL 요약용 어셈블리 경로/리더 및 Il2Cpp ISIL 덤프 경로
+    private readonly Dictionary<string, string> _assemblyPathByName = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, MonoIlSummarizer?> _monoSummarizers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly string? _isilDirectory;
 
     private ClosureInspector(string directory, DateTime stamp)
     {
@@ -81,7 +114,9 @@ public sealed class ClosureInspector : IDisposable
         var paths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (string path in System.IO.Directory.GetFiles(directory, "*.dll"))
         {
-            paths[Path.GetFileNameWithoutExtension(path)] = path;
+            string asmKey = Path.GetFileNameWithoutExtension(path);
+            paths[asmKey] = path;
+            _assemblyPathByName[asmKey] = path;
         }
 
         _mlc = new MetadataLoadContext(new SimpleNameResolver(paths), "mscorlib");
@@ -95,11 +130,14 @@ public sealed class ClosureInspector : IDisposable
             catch (Exception) { /* 메타데이터가 깨진 DLL은 건너뛴다 */ }
         }
 
-        Flavor = paths.ContainsKey("Il2CppDummyDll") ? "Il2CppDumper" : "Cpp2IL";
+        Flavor = paths.ContainsKey("Il2CppDummyDll") ? "Il2CppDumper"
+            : _assemblies.Any(IsDummyAssembly) ? "Cpp2IL"
+            : "Mono";
 
         string? melonLoader = GameLocator.Find(directory)?.MelonLoaderDirectory;
-        string? interop = melonLoader != null ? Path.Combine(melonLoader, "Il2CppAssemblies") : null;
+        string? interop = !IsMono && melonLoader != null ? Path.Combine(melonLoader, "Il2CppAssemblies") : null;
         _interopDirectory = interop != null && System.IO.Directory.Exists(interop) ? interop : null;
+        _isilDirectory = !IsMono ? IsilLocator.FindIsilDirectory(directory, out _) : null;
     }
 
     public void Dispose() => _mlc.Dispose();
@@ -167,9 +205,17 @@ public sealed class ClosureInspector : IDisposable
             }
         }
 
-        problem = $"DummyDll을 찾지 못했습니다: {path}\n" +
-                  $"- MelonLoader로 게임을 한 번 실행했다면 <게임>/MelonLoader/{MelonLoaderCpp2IlOut.Replace('\\', '/')} 에 있습니다.\n" +
-                  "- 아니면 Il2CppDumper(GameAssembly.dll + global-metadata.dat)의 출력 폴더나 그 안의 DummyDll 폴더를 지정하세요.";
+        // Mono 게임이면 *_Data/Managed 폴더에서 컴파일러 생성 람다·클로저·코루틴 메타데이터와 IL을 직접 읽는다.
+        if (game?.DataDirectory != null)
+        {
+            string managed = Path.Combine(game.DataDirectory, "Managed");
+            if (LooksLikeDummyFolder(managed)) return managed;
+        }
+
+        problem = $"어셈블리 폴더(Il2Cpp DummyDll 또는 Mono Managed)를 찾지 못했습니다: {path}\n" +
+                  $"- Il2Cpp: MelonLoader로 게임을 한 번 실행하면 <게임>/MelonLoader/{MelonLoaderCpp2IlOut.Replace('\\', '/')} 에 생성됩니다.\n" +
+                  "- Il2CppDumper 출력 폴더(또는 DummyDll 하위 폴더)를 지정할 수도 있습니다.\n" +
+                  "- Mono: 게임 폴더 또는 <게임>/*_Data/Managed 폴더를 지정하세요.";
         return null;
     }
 
@@ -212,11 +258,6 @@ public sealed class ClosureInspector : IDisposable
     public ClosureReport Inspect(string typeQuery, string? method, string? assemblyName, Func<string, string?, InteropLookup>? interopLookup, int maxChars, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(typeQuery)) return new ClosureReport("type이 비어 있습니다.", true);
-        if (!_assemblies.Any(IsDummyAssembly))
-        {
-            return new ClosureReport($"주소 속성이 있는 DummyDll이 아닙니다: {Directory}\n" +
-                                     "Mono 게임의 Managed 폴더라면 메서드 본문이 그대로 있으니 ilspy 덤프에서 람다를 직접 보세요.", true);
-        }
 
         string query = typeQuery.Trim();
         string? methodFilter = string.IsNullOrWhiteSpace(method) ? null : method.Trim();
@@ -238,7 +279,7 @@ public sealed class ClosureInspector : IDisposable
 
         if (matches.Count == 0)
         {
-            return new ClosureReport($"'{query}' 타입을 DummyDll에서 찾지 못했습니다. ({Directory})\n" +
+            return new ClosureReport($"'{query}' 타입을 어셈블리에서 찾지 못했습니다. ({Directory})\n" +
                                      "네임스페이스 포함 이름이나 단순 이름을 써 보세요. 다른 어셈블리라면 assembly를 지정하세요.", true);
         }
         if (matches.Count > 1)
@@ -249,7 +290,7 @@ public sealed class ClosureInspector : IDisposable
 
         var type = matches[0];
         ct.ThrowIfCancellationRequested();
-        var map = GetAddressMap(ct);
+        var map = IsMono ? new Dictionary<string, List<AddressEntry>>(StringComparer.OrdinalIgnoreCase) : GetAddressMap(ct);
         var writer = new ReportWriter(this, map, interopLookup);
 
         if (IsCompilerGeneratedName(type.Name))
@@ -267,6 +308,250 @@ public sealed class ClosureInspector : IDisposable
             text = text[..maxChars] + $"\n(… {maxChars:N0}자에서 잘림. method로 범위를 좁히세요)";
         }
         return new ClosureReport(text);
+    }
+
+    internal MethodBodySummary? SummarizeBody(MethodBase method, Type declaring)
+    {
+        if (IsMono)
+        {
+            string asmName = declaring.Assembly.GetName().Name ?? "";
+            if (!_monoSummarizers.TryGetValue(asmName, out var summarizer))
+            {
+                _monoSummarizers[asmName] = summarizer = _assemblyPathByName.TryGetValue(asmName, out var path)
+                    ? MonoIlSummarizer.TryOpen(path)
+                    : null;
+            }
+            return summarizer?.Summarize(method.MetadataToken);
+        }
+
+        if (_isilDirectory != null)
+        {
+            return IsilInspector.TrySummarizeMethod(_isilDirectory, DisplayFullName(declaring), method.Name);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// 람다·클로저·코루틴·로컬 함수 하나의 구조화 정보를 조회한다(패치 코드 생성용).
+    /// typeQuery는 소유 타입("Foo") 또는 중첩 클로저 타입("Foo.<>c__DisplayClass12_0", "Il2Cpp.Foo.__c__DisplayClass12_0")을 받는다.
+    /// </summary>
+    public (IReadOnlyList<ClosureTargetInfo> Targets, string? Error) ResolveClosureTargets(
+        string typeQuery,
+        string methodQuery,
+        string? assemblyName,
+        Func<string, string?, InteropLookup>? interopLookup,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(typeQuery) || string.IsNullOrWhiteSpace(methodQuery))
+        {
+            return (Array.Empty<ClosureTargetInfo>(), "type과 method가 필요합니다.");
+        }
+
+        var matches = FindTypes(typeQuery.Trim(), assemblyName);
+        if (matches.Count == 0)
+        {
+            return (Array.Empty<ClosureTargetInfo>(), $"'{typeQuery}' 타입을 {Flavor} 어셈블리에서 찾지 못했습니다. ({Directory})");
+        }
+        if (matches.Count > 1)
+        {
+            return (Array.Empty<ClosureTargetInfo>(), $"'{typeQuery}'에 해당하는 타입이 {matches.Count}개입니다. 네임스페이스 포함 이름으로 지정하세요:\n" +
+                string.Join("\n", matches.Take(10).Select(t => $"  {DisplayFullName(t)} ({t.Assembly.GetName().Name})")));
+        }
+
+        var type = matches[0];
+        var map = IsMono ? new Dictionary<string, List<AddressEntry>>(StringComparer.OrdinalIgnoreCase) : GetAddressMap(ct);
+        string wantedMethod = methodQuery.Trim();
+        string mangledWanted = Mangle(wantedMethod);
+
+        const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+        var found = new List<(Type Declaring, MethodBase Method)>();
+
+        void CollectFrom(Type t)
+        {
+            IEnumerable<MethodBase> ms;
+            try { ms = t.GetMethods(All).Cast<MethodBase>(); }
+            catch (Exception) { return; }
+
+            foreach (var m in ms)
+            {
+                if (string.Equals(m.Name, wantedMethod, StringComparison.Ordinal) ||
+                    string.Equals(Mangle(m.Name), mangledWanted, StringComparison.OrdinalIgnoreCase))
+                {
+                    found.Add((t, m));
+                    continue;
+                }
+
+                // Il2CppInterop 개명된 이름(Method_Internal_..._PDM_0)으로 직접 지정한 경우도 토큰 매핑으로 찾는다.
+                if (!IsMono && GetInteropMap(t.Assembly) is { } imap && imap.Resolve(Il2CppToken(m)) is { } hit &&
+                    string.Equals(hit.MethodName, wantedMethod, StringComparison.OrdinalIgnoreCase))
+                {
+                    found.Add((t, m));
+                }
+            }
+        }
+
+        CollectFrom(type);
+        if (found.Count == 0 && !IsCompilerGeneratedName(type.Name))
+        {
+            // 소유 타입을 넘기고 method로 람다/클로저 메서드명을 넘긴 경우 중첩 컴파일러 생성 타입도 검색한다.
+            Type[] nested;
+            try { nested = type.GetNestedTypes(All); }
+            catch (Exception) { nested = Array.Empty<Type>(); }
+
+            foreach (var n in nested.Where(n => IsCompilerGeneratedName(n.Name)))
+            {
+                CollectFrom(n);
+            }
+        }
+
+        if (found.Count == 0)
+        {
+            return (Array.Empty<ClosureTargetInfo>(), $"'{DisplayFullName(type)}' (및 중첩 클로저)에서 '{wantedMethod}' 메서드를 찾지 못했습니다. 먼저 inspect_closures로 정확한 이름을 확인하세요.");
+        }
+
+        var results = new List<ClosureTargetInfo>();
+        foreach (var (declaring, m) in found)
+        {
+            Type owner = declaring;
+            while (owner.IsNested && owner.DeclaringType != null && IsCompilerGeneratedName(owner.Name))
+            {
+                owner = owner.DeclaringType;
+            }
+
+            string ownerNs = owner.Namespace ?? "";
+            Type nsHolder = owner;
+            while (nsHolder.IsNested && nsHolder.DeclaringType != null) nsHolder = nsHolder.DeclaringType;
+            ownerNs = nsHolder.Namespace ?? "";
+
+            string? nestedName = ReferenceEquals(declaring, owner) ? null : StripArity(declaring.Name);
+            string retType = m is MethodInfo mi ? FormatType(mi.ReturnType) : "void";
+            var parameters = new List<(string Name, string Type, string RefKind)>();
+            try
+            {
+                foreach (var p in m.GetParameters())
+                {
+                    string refKind = p.IsOut ? "out" : p.IsIn ? "in" : p.ParameterType.IsByRef ? "ref" : "";
+                    parameters.Add((p.Name ?? $"arg{p.Position}", FormatType(p.ParameterType), refKind));
+                }
+            }
+            catch (Exception) { }
+
+            string? rva = IsMono ? null : GetRva(m);
+            int icfCount = 0;
+            var icfPeers = new List<string>();
+            if (rva != null && map.TryGetValue(rva, out var sharing) && sharing.Count > 1)
+            {
+                icfCount = sharing.Count;
+                string self = m.Module.Assembly.GetName().Name ?? "";
+                icfPeers = sharing.Where(p => !(p.Token == m.MetadataToken && p.Assembly == self))
+                    .Select(p => p.Assembly.StartsWith("Assembly-CSharp", StringComparison.OrdinalIgnoreCase) ? p.Display : $"[{p.Assembly}] {p.Display}")
+                    .Distinct()
+                    .Take(PeerListLimit)
+                    .ToList();
+            }
+
+            string? interopType = null;
+            string? interopMethod = null;
+            bool missingInInterop = false;
+            bool renamedInInterop = false;
+            if (!IsMono)
+            {
+                string displayMangled = Mangle(DisplayName(declaring));
+                string memberMangled = m.Name == ".ctor" ? ".ctor" : Mangle(m.Name);
+                var imap = GetInteropMap(declaring.Assembly);
+                if (imap != null)
+                {
+                    if (imap.Resolve(Il2CppToken(m)) is { } hit)
+                    {
+                        interopType = hit.TypeName;
+                        interopMethod = hit.MethodName;
+                        renamedInInterop = m.Name.Contains('|') || (!string.Equals(hit.MethodName, memberMangled, StringComparison.Ordinal) && m.Name != ".ctor");
+                    }
+                    else
+                    {
+                        missingInInterop = true;
+                    }
+                }
+                else if (interopLookup != null && interopLookup(displayMangled, memberMangled).Name is { } full)
+                {
+                    int lastDot = full.LastIndexOf('.');
+                    if (lastDot > 0)
+                    {
+                        interopType = full[..lastDot];
+                        interopMethod = full[(lastDot + 1)..];
+                    }
+                }
+                else
+                {
+                    string guessNs = ownerNs.StartsWith("UnityEngine", StringComparison.Ordinal) || ownerNs.StartsWith("Unity.", StringComparison.Ordinal)
+                        ? ownerNs
+                        : (ownerNs.Length == 0 ? "Il2Cpp" : "Il2Cpp" + ownerNs);
+                    interopType = guessNs + "." + displayMangled;
+                    interopMethod = memberMangled;
+                }
+            }
+
+            var fields = new List<(string Name, string Type, string? Offset)>();
+            try
+            {
+                foreach (var f in declaring.GetFields(All).Where(f => !f.IsLiteral && !f.IsStatic))
+                {
+                    fields.Add((f.Name, FormatType(f.FieldType), IsMono ? null : GetFieldOffset(f)));
+                }
+            }
+            catch (Exception) { }
+
+            bool isSm = IsStateMachineType(declaring);
+            string? smKind = isSm ? GetStateMachineKind(declaring) : null;
+            string? parentMethod = ParentMethodName(m.Name) ?? ParentMethodName(declaring.Name);
+
+            results.Add(new ClosureTargetInfo(
+                IsMono,
+                declaring.Assembly.GetName().Name ?? "",
+                ownerNs,
+                DisplayName(owner),
+                DisplayFullName(declaring),
+                DisplayName(declaring),
+                nestedName,
+                m.Name,
+                string.IsNullOrEmpty(parentMethod) ? null : parentMethod,
+                interopType,
+                interopMethod,
+                missingInInterop,
+                renamedInInterop,
+                retType,
+                parameters,
+                m.IsStatic,
+                isSm,
+                smKind,
+                rva,
+                icfCount,
+                icfPeers,
+                fields,
+                SummarizeBody(m, declaring)));
+        }
+
+        return (results, null);
+    }
+
+    private static bool IsStateMachineType(Type t)
+    {
+        try
+        {
+            return t.GetInterfaces().Any(i =>
+                i.FullName is "System.Runtime.CompilerServices.IAsyncStateMachine" or "System.Collections.IEnumerator");
+        }
+        catch (Exception) { return false; }
+    }
+
+    private static string GetStateMachineKind(Type t)
+    {
+        try
+        {
+            if (t.GetInterfaces().Any(i => i.FullName == "System.Runtime.CompilerServices.IAsyncStateMachine")) return "async 상태 머신";
+        }
+        catch (Exception) { }
+        return "코루틴/이터레이터 상태 머신";
     }
 
     /// <summary>
@@ -720,14 +1005,22 @@ public sealed class ClosureInspector : IDisposable
             string parent = ParentMethodName(type.Name) is { Length: > 0 } p ? $" ← {p}()" : "";
 
             _sb.AppendLine($"[{kind}] {DisplayName(type)}{parent}");
-            _sb.AppendLine($"  Interop 타입: {InteropTypeName(type)}");
+            if (_owner.IsMono)
+            {
+                string ownerName = type.DeclaringType != null ? DisplayName(type.DeclaringType) : DisplayName(type);
+                _sb.AppendLine($"  Harmony 타입: AccessTools.Inner(typeof({ownerName}), \"{StripArity(type.Name)}\")");
+            }
+            else
+            {
+                _sb.AppendLine($"  Interop 타입: {InteropTypeName(type)}");
+            }
             if (stateMachine) _sawStateMachine = true;
 
             var fields = SafeFields(type);
             if (fields.Count > 0)
             {
                 string label = stateMachine ? "상태·지역 변수" : "필드";
-                _sb.AppendLine($"  {label}: " + string.Join(", ", fields.Select(f => $"{FormatType(f.FieldType)} {f.Name}" + (GetFieldOffset(f) is { } o ? $" @{o}" : ""))));
+                _sb.AppendLine($"  {label}: " + string.Join(", ", fields.Select(f => $"{FormatType(f.FieldType)} {f.Name}" + (!_owner.IsMono && GetFieldOffset(f) is { } o ? $" @{o}" : ""))));
             }
 
             foreach (var m in shown) WriteMethod(m, "  ", type);
@@ -737,8 +1030,9 @@ public sealed class ClosureInspector : IDisposable
 
         private void WriteHeader(Type type, string? methodFilter)
         {
+            string sourceLabel = _owner.IsMono ? "Mono Managed" : $"{_owner.Flavor} DummyDll";
             _sb.AppendLine($"{DisplayFullName(type)}" + (methodFilter != null ? $" · {methodFilter}()" : "") +
-                           $"  ({type.Assembly.GetName().Name}, {_owner.Flavor} DummyDll: {_owner.Directory})");
+                           $"  ({type.Assembly.GetName().Name}, {sourceLabel}: {_owner.Directory})");
             _sb.AppendLine();
         }
 
@@ -750,19 +1044,41 @@ public sealed class ClosureInspector : IDisposable
             catch (Exception) { parameters = "?"; }
 
             string name = m is ConstructorInfo ? ".ctor" : m.Name;
-            string? rva = GetRva(m);
-            _sb.AppendLine($"{indent}{(m.IsStatic ? "static " : "")}{ret}{name}({parameters})  RVA {rva ?? "없음"}");
+            string? rva = _owner.IsMono ? null : GetRva(m);
+            string rvaSuffix = _owner.IsMono ? "" : $"  RVA {rva ?? "없음"}";
+            _sb.AppendLine($"{indent}{(m.IsStatic ? "static " : "")}{ret}{name}({parameters}){rvaSuffix}");
 
-            if (IsCompilerGeneratedName(m.Name) || IsCompilerGeneratedName(declaring.Name))
+            bool isGeneratedTarget = IsCompilerGeneratedName(m.Name) || IsCompilerGeneratedName(declaring.Name);
+            if (isGeneratedTarget)
             {
-                _sb.AppendLine($"{indent}  Interop: {InteropMemberName(m, declaring, name)}");
+                if (_owner.IsMono)
+                {
+                    _sb.AppendLine($"{indent}  Harmony 대상: {DisplayFullName(declaring)} → \"{name}\"  (generate_harmony_patch로 TargetMethod() 코드 생성 가능)");
+                }
+                else
+                {
+                    _sb.AppendLine($"{indent}  Interop: {InteropMemberName(m, declaring, name)}");
+                }
+
+                if (_owner.SummarizeBody(m, declaring) is { } summary)
+                {
+                    string tag = _owner.IsMono ? "IL 요약" : "ISIL 요약";
+                    _sb.AppendLine($"{indent}  {tag}: {summary.FormatOneLine()}");
+                }
             }
 
             if (m is MethodInfo method && FindStateMachine(method) is { } sm)
             {
                 var moveNext = SafeMethods(sm).FirstOrDefault(x => x.Name == "MoveNext");
-                _sb.AppendLine($"{indent}  → 본문은 {DisplayName(sm)}.MoveNext  RVA {(moveNext != null ? GetRva(moveNext) ?? "없음" : "없음")}" +
-                               $"  (Interop: {(moveNext != null ? InteropMemberName(moveNext, sm, "MoveNext") : "?")})");
+                if (_owner.IsMono)
+                {
+                    _sb.AppendLine($"{indent}  → 본문은 {DisplayName(sm)}.MoveNext");
+                }
+                else
+                {
+                    _sb.AppendLine($"{indent}  → 본문은 {DisplayName(sm)}.MoveNext  RVA {(moveNext != null ? GetRva(moveNext) ?? "없음" : "없음")}" +
+                                   $"  (Interop: {(moveNext != null ? InteropMemberName(moveNext, sm, "MoveNext") : "?")})");
+                }
                 _sawStateMachine = true;
             }
 
@@ -785,7 +1101,19 @@ public sealed class ClosureInspector : IDisposable
 
         public string Finish()
         {
-            if (_sawSharedAddress || _sawStateMachine || _sawMissingInInterop || _sawRenamed || _sawGuess || _sawLocalFunctionGuess) _sb.AppendLine("참고:");
+            if (_owner.IsMono || _items > 0 || _sawSharedAddress || _sawStateMachine || _sawMissingInInterop || _sawRenamed || _sawGuess || _sawLocalFunctionGuess)
+            {
+                _sb.AppendLine("참고:");
+            }
+            if (_items > 0)
+            {
+                _sb.AppendLine("- 패치 생성: 원하는 람다·클로저·MoveNext를 골랐으면 generate_harmony_patch(type, method)로 바로 패치 코드를 만들 수 있습니다.");
+            }
+            if (_owner.IsMono)
+            {
+                _sb.AppendLine("- Mono 람다/클로저는 '<>'가 들어간 컴파일러 생성 이름이라 [HarmonyPatch(typeof(...))] 대신 TargetMethod() + AccessTools.Inner/Method를 씁니다. " +
+                               "게임 업데이트 시 번호(DisplayClassN, b__M)가 밀릴 수 있으므로 부모 메서드 접두사+시그니처 기반 동적 탐색을 권장합니다.");
+            }
             if (_sawRenamed)
             {
                 _sb.AppendLine("- 개명: 이름에 '|'가 든 로컬 함수 등은 Il2CppInterop이 난독화된 이름으로 보고 Method_<접근>_<반환>_<인자>_N 형태로 바꿉니다. " +
@@ -794,7 +1122,7 @@ public sealed class ClosureInspector : IDisposable
             if (_sawMissingInInterop)
             {
                 _sb.AppendLine("- ✗ 표시: Il2CppAssemblies에 이 메서드가 없습니다. 이름으로 패치할 수 없으니 위 RVA로 네이티브 훅을 걸거나 " +
-                               "(GameAssembly.dll 베이스 + RVA), 이 메서드를 부르는 원래 메서드를 패치하세요.");
+                               "(GameAssembly.dll 베이스 + RVA), 이 메서드를 부르는 원래 메서드를 패치하세요. generate_harmony_patch로 NativeHook 템플릿을 만들 수 있습니다.");
             }
             if (_sawStateMachine)
             {
