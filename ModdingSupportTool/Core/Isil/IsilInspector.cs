@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using ModdingSupportTool.Core.Reference;
 
@@ -247,10 +248,15 @@ public static class IsilInspector
             if (index.Files.FirstOrDefault(f => (Path.DirectorySeparatorChar + f.RelativePath).EndsWith(asPath, StringComparison.OrdinalIgnoreCase)) is { } byPath) return byPath;
 
             // 3. 중첩 클래스: SpecialSongManager.HideBmsInfo → SpecialSongManager_NestedType_HideBmsInfo.txt
-            foreach (string nested in new[] { cleanType.Replace(".", NestedTypeMarker), cleanType.Replace('.', '_') })
+            // Cpp2IL은 컴파일러 생성 이름의 < > | 문자를 _로 바꿔 파일명을 만든다.
+            string sanitized = Regex.Replace(cleanType, @"[<>|]", "_");
+            foreach (string candidate in new[] { cleanType, sanitized }.Distinct(StringComparer.Ordinal))
             {
-                if (index.ByName(nested).FirstOrDefault() is { } nestedExact) return nestedExact;
-                if (index.Files.FirstOrDefault(f => f.Name.EndsWith(nested, StringComparison.OrdinalIgnoreCase)) is { } nestedSuffix) return nestedSuffix;
+                foreach (string nested in new[] { candidate.Replace(".", NestedTypeMarker), candidate.Replace('.', '_') })
+                {
+                    if (index.ByName(nested).FirstOrDefault() is { } nestedExact) return nestedExact;
+                    if (index.Files.FirstOrDefault(f => f.Name.EndsWith(nested, StringComparison.OrdinalIgnoreCase)) is { } nestedSuffix) return nestedSuffix;
+                }
             }
         }
 
@@ -316,6 +322,82 @@ public static class IsilInspector
             // 더미 DLL 읽기 실패는 부가 정보이므로 조용히 생략
         }
     }
+
+    /// <summary>
+    /// ISIL 덤프에서 특정 타입·메서드의 핵심 호출(Call)과 문자열 리터럴을 한 줄로 요약한다.
+    /// ClosureInspector가 Il2Cpp 람다/코루틴의 동작을 빠르게 구분하는 데 사용한다.
+    /// </summary>
+    public static MethodBodySummary? TrySummarizeMethod(string isilDir, string typeQuery, string methodName)
+    {
+        if (string.IsNullOrWhiteSpace(isilDir) || string.IsNullOrWhiteSpace(typeQuery) || string.IsNullOrWhiteSpace(methodName)) return null;
+        try
+        {
+            string cleanQuery = CleanTypeName(typeQuery);
+            string? file = FindTypeFile(isilDir, cleanQuery);
+            if (file == null || !File.Exists(file)) return null;
+
+            var methods = ParseMethods(File.ReadAllLines(file));
+            var hit = methods.FirstOrDefault(m => m.MethodName.Equals(methodName, StringComparison.OrdinalIgnoreCase))
+                      ?? methods.FirstOrDefault(m => m.Signature.Contains(methodName, StringComparison.OrdinalIgnoreCase));
+            if (hit == null) return null;
+
+            var calls = new List<string>();
+            var callSet = new HashSet<string>(StringComparer.Ordinal);
+            var strings = new List<string>();
+            var stringSet = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (var rawLine in hit.Body.AsSpan().EnumerateLines())
+            {
+                var line = rawLine.Trim();
+                if (line.IsEmpty) continue;
+
+                // Cpp2IL ISIL 호출 형태: "075 Call Math2D.LookAt2D, rcx, rdx" 또는 "001 Call System.Void Foo::Bar(...)"
+                bool isCallLine = line.Contains("Call ".AsSpan(), StringComparison.Ordinal) || line.Contains("CallNoReturn ".AsSpan(), StringComparison.Ordinal);
+                if (calls.Count < 6 && isCallLine)
+                {
+                    string s = line.ToString();
+                    var m = IsilCallRegex.Match(s);
+                    if (m.Success)
+                    {
+                        string target = m.Groups[1].Value.Replace("::", ".");
+                        if (!target.StartsWith("System.Object.", StringComparison.Ordinal) &&
+                            !target.StartsWith("Object.", StringComparison.Ordinal) &&
+                            callSet.Add(target))
+                        {
+                            calls.Add(target);
+                        }
+                    }
+                }
+
+                // 문자열 리터럴: "..." (단, Call "il2cpp_..." 내부 런타임 심볼 호출은 제외)
+                if (strings.Count < 4 && line.IndexOf('"') >= 0)
+                {
+                    string s = line.ToString();
+                    var m = IsilStringRegex.Match(s);
+                    if (m.Success)
+                    {
+                        string lit = m.Groups[1].Value.Trim();
+                        bool isRuntimeSymbol = isCallLine && lit.StartsWith("il2cpp_", StringComparison.OrdinalIgnoreCase);
+                        if (lit.Length > 0 && !isRuntimeSymbol)
+                        {
+                            if (lit.Length > 36) lit = lit[..36] + "…";
+                            if (stringSet.Add(lit)) strings.Add(lit);
+                        }
+                    }
+                }
+            }
+
+            var summary = new MethodBodySummary(calls, strings, Array.Empty<string>(), 0);
+            return summary.IsEmpty ? null : summary;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static readonly Regex IsilCallRegex = new(@"\bCall(?:NoReturn)?\s+(?:[A-Za-z0-9_<>`.\[\]]+\s+)?([A-Za-z_][A-Za-z0-9_<>`]*?(?:\.|::)[A-Za-z0-9_<>`.|]+)", RegexOptions.Compiled);
+    private static readonly Regex IsilStringRegex = new(@"""([^""\r\n]{1,80})""", RegexOptions.Compiled);
 
     private static string Truncate(string text, int maxChars, string hint) =>
         maxChars > 0 && text.Length > maxChars ? text[..maxChars] + $"\n... ({maxChars:N0}자에서 잘림. {hint})" : text;

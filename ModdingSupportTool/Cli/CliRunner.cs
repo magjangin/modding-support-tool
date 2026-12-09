@@ -43,11 +43,11 @@ public static class CliRunner
             case "detect": return Print(toolkit.Detect(rest.Positional(0) ?? rest.Get("input") ?? ""));
             case "refs": return Print(toolkit.DescribeReference(rest.Positional(0) ?? rest.Get("ref")));
             case "search":
-                return Print(toolkit.Search(string.Join(" ", rest.Positionals), rest.Get("ref"), rest.Get("kind"), rest.Get("ns", "namespace"), rest.GetInt("limit", 30)));
+                return Print(toolkit.Search(string.Join(" ", rest.Positionals), rest.Get("ref"), rest.Get("kind"), rest.Get("ns", "namespace"), rest.GetInt("limit", 30), rest.Has("include-generated")));
             case "type":
                 return Print(toolkit.ReadType(rest.Positional(0) ?? "", rest.Get("ref"), rest.Get("member"), rest.Has("full"), rest.GetInt("max-chars", 40000)));
             case "patch":
-                return Print(toolkit.HarmonyPatch(rest.Positional(0) ?? "", rest.Positional(1) ?? rest.Get("member") ?? "", rest.Get("ref"), rest.Get("kind")));
+                return Print(toolkit.HarmonyPatch(rest.Positional(0) ?? "", rest.Positional(1) ?? rest.Get("member") ?? "", rest.Get("ref"), rest.Get("kind"), rest.Get("dummy")));
             case "closures":
                 return Print(toolkit.Closures(rest.Positional(0) ?? "", rest.Positional(1) ?? rest.Get("method"), rest.Get("dummy"), rest.Get("ref"), rest.Get("assembly"), rest.GetInt("max-chars", 40000)));
             case "template":
@@ -299,11 +299,12 @@ Modding Support Tool {AppPaths.Version} — MelonLoader 모드(DLL) 작성용 C#
 에이전트용 레퍼런스 조회 (--ref <덤프폴더>, 생략 시 기본 출력 폴더)
   detect <경로>                         Unity 백엔드·MelonLoader 상태 판별
   refs [덤프폴더]                        레퍼런스 개요 (게임·모듈·네임스페이스)
-  search <이름> [--kind type|method|property|field] [--ns 네임스페이스] [--limit N]
-  type <타입> [--member 멤버] [--full]   선언 읽기 (member는 본문 포함)
-  patch <타입> <메서드> [--kind prefix|postfix|both]   Harmony 패치 코드 생성
-  closures <타입> [메서드] [--dummy 게임폴더|DummyDll] [--assembly 이름]
-                                        훅이 안 잡힐 때: 람다·클로저·코루틴의 RVA, 공유 주소(ICF), Interop 이름 (Il2Cpp)
+  search <이름> [--kind type|method|property|field] [--ns 네임스페이스] [--limit N] [--include-generated]
+  type <타입> [--member 멤버] [--full]   선언 읽기 (member는 본문 포함, 람다·코루틴 감지 시 에스컬레이션 힌트)
+  patch <타입> <메서드> [--kind prefix|postfix|both] [--dummy 폴더]
+                                        Harmony 패치 코드 생성 (람다·클로저·코루틴·NativeHook 자동 대응)
+  closures <타입> [메서드] [--dummy 게임폴더|DummyDll|Managed] [--assembly 이름]
+                                        일반 패치가 안 잡힐 때: 람다·클로저·코루틴 분석 + IL/ISIL 동작 요약 (Mono/Il2Cpp)
   template <게임폴더> <모드이름> [--author 이름] [--out 폴더] [--force]   MelonLoader 모드 프로젝트 생성
 
 ISIL 본문 및 메서드 로직 분석 (Cpp2IL 연계)

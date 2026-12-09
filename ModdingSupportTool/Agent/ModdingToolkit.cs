@@ -290,7 +290,7 @@ public sealed class ModdingToolkit
         return new ToolResult(sb.ToString().TrimEnd());
     }
 
-    public ToolResult Search(string query, string? referenceDirectory, string? kind, string? namespaceFilter, int limit)
+    public ToolResult Search(string query, string? referenceDirectory, string? kind, string? namespaceFilter, int limit, bool includeGenerated = false)
     {
         if (string.IsNullOrWhiteSpace(query)) return ToolResult.Fail("query가 비어 있습니다.");
         var index = OpenIndex(referenceDirectory, out var error);
@@ -307,10 +307,13 @@ public sealed class ModdingToolkit
         };
 
         int max = Math.Clamp(limit <= 0 ? 30 : limit, 1, 200);
-        var hits = index.Search(query, scope, string.IsNullOrWhiteSpace(namespaceFilter) ? null : namespaceFilter, max);
+        var hits = index.Search(query, scope, string.IsNullOrWhiteSpace(namespaceFilter) ? null : namespaceFilter, max, includeGenerated, out int skippedGenerated);
         if (hits.Count == 0)
         {
-            return new ToolResult($"'{query}'와 일치하는 선언이 없습니다. (레퍼런스 {index.Root}, 타입 {index.Types.Count:N0}개) 철자나 kind를 바꾸거나 '*'/'?' 와일드카드를 써 보세요.");
+            string extra = skippedGenerated > 0
+                ? $"\nℹ 컴파일러 생성 람다·클로저·상태 머신 {skippedGenerated}건은 1차 깔끔한 탐색에서 제외되었습니다. 일반 메서드로 안 잡히면 사용자에게 안내한 뒤 inspect_closures로 전환하거나 include_generated=true로 다시 검색하세요."
+                : "";
+            return new ToolResult($"'{query}'와 일치하는 선언이 없습니다. (레퍼런스 {index.Root}, 타입 {index.Types.Count:N0}개) 철자나 kind를 바꾸거나 '*'/'?' 와일드카드를 써 보세요.{extra}");
         }
 
         var sb = new StringBuilder();
@@ -327,6 +330,11 @@ public sealed class ModdingToolkit
                 sb.AppendLine($"[{hit.Member.Kind.ToString().ToLowerInvariant()}] {hit.Type.FullName}.{hit.Member.Name}  — {hit.Member.Signature}");
                 sb.AppendLine($"    {hit.Type.RelativePath}:{hit.Member.Line}");
             }
+        }
+        if (skippedGenerated > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"ℹ 컴파일러 생성 람다·클로저·상태 머신 {skippedGenerated}건은 1차 깔끔한 탐색에서 제외되었습니다. 일반 메서드로 안 잡히면 사용자에게 안내한 뒤 inspect_closures로 전환하세요.");
         }
         return new ToolResult(sb.ToString().TrimEnd());
     }
@@ -389,17 +397,19 @@ public sealed class ModdingToolkit
         sb.AppendLine(code.TrimEnd());
         sb.AppendLine("```");
         if (truncated) sb.AppendLine($"(… {max:N0}자에서 잘림. member로 범위를 좁히거나 max_chars를 늘리세요)");
+
+        string? escalationHint = BuildEscalationHint(index, type, member, code);
+        if (escalationHint != null)
+        {
+            sb.AppendLine();
+            sb.AppendLine(escalationHint);
+        }
         return new ToolResult(sb.ToString().TrimEnd());
     }
 
-    public ToolResult HarmonyPatch(string typeName, string memberName, string? referenceDirectory, string? kind)
+    public ToolResult HarmonyPatch(string typeName, string memberName, string? referenceDirectory, string? kind, string? dummyPath = null)
     {
         if (string.IsNullOrWhiteSpace(typeName) || string.IsNullOrWhiteSpace(memberName)) return ToolResult.Fail("type과 method가 필요합니다.");
-        var index = OpenIndex(referenceDirectory, out var error);
-        if (index == null) return error!;
-
-        var type = PickSingleType(index, typeName, out var ambiguity);
-        if (type == null) return ambiguity!;
 
         var patchKind = (kind ?? "both").ToLowerInvariant() switch
         {
@@ -408,9 +418,31 @@ public sealed class ModdingToolkit
             _ => PatchKind.Both
         };
 
+        // 람다·클로저·코루틴(MoveNext)·로컬 함수 대상이면 ClosureInspector 기반 전용 패치 생성기로 라우팅한다.
+        if (LooksLikeClosureTarget(typeName, memberName))
+        {
+            var closureResult = TryGenerateClosurePatch(typeName, memberName, dummyPath, referenceDirectory, patchKind);
+            if (closureResult != null) return closureResult;
+        }
+
+        var index = OpenIndex(referenceDirectory, out var error);
+        if (index == null) return error!;
+
+        var type = PickSingleType(index, typeName, out var ambiguity);
+        if (type == null)
+        {
+            // 레퍼런스에 없는 Mono 중첩 클로저/람다 등일 수 있으므로 어셈블리에서 한 번 더 시도한다.
+            var fallback = TryGenerateClosurePatch(typeName, memberName, dummyPath, referenceDirectory, patchKind);
+            return fallback ?? ambiguity!;
+        }
+
         var backend = index.Manifest?.Backend ?? UnityBackend.Unknown;
         var result = HarmonyPatchGenerator.Generate(index, type, memberName, patchKind, backend);
-        if (result.Error != null) return ToolResult.Fail(result.Error);
+        if (result.Error != null)
+        {
+            var fallback = TryGenerateClosurePatch(typeName, memberName, dummyPath, referenceDirectory, patchKind);
+            return fallback ?? ToolResult.Fail(result.Error);
+        }
 
         var sb = new StringBuilder();
         sb.AppendLine($"Harmony 패치: {type.FullName}.{memberName} ({(backend == UnityBackend.Unknown ? "백엔드 미상" : backend.ToString())})");
@@ -418,7 +450,132 @@ public sealed class ModdingToolkit
         sb.AppendLine(result.Code!.TrimEnd());
         sb.AppendLine("```");
         foreach (var note in result.Notes) sb.AppendLine("- " + note);
+
+        string? escalationHint = BuildEscalationHint(index, type, memberName, result.Code);
+        if (escalationHint != null)
+        {
+            sb.AppendLine("- " + escalationHint);
+        }
         return new ToolResult(sb.ToString().TrimEnd());
+    }
+
+    private ToolResult? TryGenerateClosurePatch(string typeName, string memberName, string? dummyPath, string? referenceDirectory, PatchKind patchKind)
+    {
+        string? refDir = null;
+        if (!string.IsNullOrWhiteSpace(referenceDirectory))
+        {
+            refDir = ResolveReferenceDirectory(referenceDirectory, out _);
+        }
+        else if (string.IsNullOrWhiteSpace(dummyPath))
+        {
+            refDir = ResolveReferenceDirectory(null, out _);
+        }
+
+        string? source = string.IsNullOrWhiteSpace(dummyPath)
+            ? (refDir != null ? ReferenceManifest.Load(refDir)?.GameRoot : null)
+            : dummyPath;
+        if (string.IsNullOrWhiteSpace(source)) return null;
+
+        string? dummyDir = ClosureInspector.FindDummyDirectory(source, out _);
+        if (dummyDir == null) return null;
+
+        refDir ??= FindReferenceForGame(GameLocator.Find(dummyDir)?.Root);
+        ReferenceIndex? index = null;
+        if (refDir != null)
+        {
+            try { index = ReferenceIndex.Load(refDir); }
+            catch (Exception) { index = null; }
+            if (index?.Types.Count == 0) index = null;
+        }
+
+        var lookup = BuildInteropLookup(index);
+        try
+        {
+            var (targets, err) = ClosureInspector.Use(dummyDir, ci => ci.ResolveClosureTargets(typeName, memberName, null, lookup));
+            if (err != null || targets.Count == 0) return null;
+
+            var result = HarmonyPatchGenerator.GenerateForClosure(targets, patchKind);
+            if (result.Error != null) return ToolResult.Fail(result.Error);
+
+            string mode = targets[0].IsMono ? "Mono 람다·클로저" : targets[0].MissingInInterop ? "Il2Cpp NativeHook" : "Il2Cpp 람다·클로저";
+            var sb = new StringBuilder();
+            sb.AppendLine($"람다·클로저 패치 ({mode}): {targets[0].DeclaringFullName}.{targets[0].OriginalMethodName}");
+            sb.AppendLine("```csharp");
+            sb.AppendLine(result.Code!.TrimEnd());
+            sb.AppendLine("```");
+            foreach (var note in result.Notes) sb.AppendLine("- " + note);
+            return new ToolResult(sb.ToString().TrimEnd());
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static bool LooksLikeClosureTarget(string typeName, string memberName) =>
+        typeName.Contains('<') ||
+        typeName.Contains("__c", StringComparison.OrdinalIgnoreCase) ||
+        typeName.Contains("DisplayClass", StringComparison.OrdinalIgnoreCase) ||
+        typeName.Contains("_d__", StringComparison.OrdinalIgnoreCase) ||
+        memberName.Contains('<') ||
+        memberName.Contains("b__", StringComparison.OrdinalIgnoreCase) ||
+        memberName.Contains("g__", StringComparison.OrdinalIgnoreCase) ||
+        memberName.Contains("_PDM_", StringComparison.OrdinalIgnoreCase) ||
+        memberName.Equals("MoveNext", StringComparison.OrdinalIgnoreCase);
+
+    private static string? BuildEscalationHint(ReferenceIndex index, ReferenceType type, string? memberName, string code)
+    {
+        if (type.IsCompilerGenerated) return null;
+
+        var reasons = new List<string>();
+        bool hasAsyncOrCoroutine = false;
+        if (!string.IsNullOrWhiteSpace(memberName))
+        {
+            var matched = type.Members.Where(m => m.Name.Equals(memberName.Trim(), StringComparison.Ordinal)).ToList();
+            hasAsyncOrCoroutine = matched.Any(m =>
+                m.Signature.Contains("IEnumerator", StringComparison.Ordinal) ||
+                m.Signature.Contains("UniTask", StringComparison.Ordinal) ||
+                m.Signature.Contains("Task<", StringComparison.Ordinal) ||
+                m.Signature.Contains(" Task ", StringComparison.Ordinal) ||
+                m.Signature.Contains("ValueTask", StringComparison.Ordinal) ||
+                m.Signature.Contains("async ", StringComparison.Ordinal));
+            if (hasAsyncOrCoroutine)
+            {
+                reasons.Add("코루틴/async 반환 메서드(본문은 상태 머신 MoveNext에서 실행)");
+            }
+            if (code.Contains("=>", StringComparison.Ordinal) && code.Contains('{'))
+            {
+                reasons.Add("본문에 람다/콜백(=>) 포함");
+            }
+        }
+
+        int relatedGen = index.CountRelatedGenerated(type, memberName);
+        if (relatedGen > 0)
+        {
+            reasons.Add($"관련 컴파일러 생성 람다·클로저·상태 머신 {relatedGen}건 감지");
+        }
+
+        if (reasons.Count == 0) return null;
+        string targetArg = string.IsNullOrWhiteSpace(memberName) ? $"\"{type.DisplayName}\"" : $"\"{type.DisplayName}\", \"{memberName.Trim()}\"";
+        return $"💡 [람다·클로저 에스컬레이션 힌트] {string.Join(" / ", reasons)}. " +
+               $"먼저 일반 메서드 패치를 시도해 보고, 원하는 시점이 안 잡히면 사용자에게 \"일반 메서드만으로는 안 잡혀서 람다/클로저/코루틴 후킹으로 전환하겠습니다\"라고 안내한 뒤 inspect_closures({targetArg})로 분석하세요.";
+    }
+
+    private static Func<string, string?, InteropLookup>? BuildInteropLookup(ReferenceIndex? index)
+    {
+        if (index == null) return null;
+        var byDisplay = index.Types.ToLookup(t => ReferenceIndex.StripGenericArguments(t.DisplayName), StringComparer.Ordinal);
+        return (display, member) =>
+        {
+            var hits = byDisplay[display].Take(2).ToList();
+            if (hits.Count != 1) return new InteropLookup(null, false);
+            var type = hits[0];
+            if (member == null) return new InteropLookup(type.FullName, true);
+            bool exists = member == ".ctor"
+                ? type.Members.Any(m => m.Kind == MemberKind.Constructor)
+                : type.Members.Any(m => m.Name == member);
+            return new InteropLookup(exists ? $"{type.FullName}.{member}" : null, true);
+        };
     }
 
     // ───────────────────────────── closures ─────────────────────────────
@@ -462,20 +619,7 @@ public sealed class ModdingToolkit
             if (index?.Types.Count == 0) index = null;
         }
 
-        // 중첩 표시 이름(Outer.__c__DisplayClass2_0)이 제네릭 인자를 빼고 정확히 같은 타입이 하나일 때만 확인된 것으로 본다.
-        // 보고서 한 번에 멤버마다 조회하므로 전체 타입을 매번 훑지 않게 한 번만 묶어 둔다.
-        var byDisplay = index?.Types.ToLookup(t => ReferenceIndex.StripGenericArguments(t.DisplayName), StringComparer.Ordinal);
-        Func<string, string?, InteropLookup>? lookup = byDisplay == null ? null : (display, member) =>
-        {
-            var hits = byDisplay[display].Take(2).ToList();
-            if (hits.Count != 1) return new InteropLookup(null, false);
-            var type = hits[0];
-            if (member == null) return new InteropLookup(type.FullName, true);
-            bool exists = member == ".ctor"
-                ? type.Members.Any(m => m.Kind == MemberKind.Constructor)
-                : type.Members.Any(m => m.Name == member);
-            return new InteropLookup(exists ? $"{type.FullName}.{member}" : null, true);
-        };
+        var lookup = BuildInteropLookup(index);
 
         try
         {
