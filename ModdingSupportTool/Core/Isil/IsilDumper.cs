@@ -53,13 +53,18 @@ public static class IsilDumper
         var psi = new ProcessStartInfo
         {
             FileName = cpp2ilExe,
-            Arguments = $"--game-path \"{effectiveGameRoot}\" --output-as isil --output-to \"{outputDir}\"",
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(cpp2ilExe) ?? effectiveGameRoot
         };
+        psi.ArgumentList.Add("--game-path");
+        psi.ArgumentList.Add(effectiveGameRoot);
+        psi.ArgumentList.Add("--output-as");
+        psi.ArgumentList.Add("isil");
+        psi.ArgumentList.Add("--output-to");
+        psi.ArgumentList.Add(outputDir);
 
         using var process = new Process { StartInfo = psi };
 
@@ -86,6 +91,8 @@ public static class IsilDumper
             process.BeginErrorReadLine();
 
             await process.WaitForExitAsync(ct);
+            // 비동기 stdout/stderr 콜백이 남은 버퍼를 모두 비울 때까지 대기한다.
+            process.WaitForExit();
         }
         catch (OperationCanceledException)
         {

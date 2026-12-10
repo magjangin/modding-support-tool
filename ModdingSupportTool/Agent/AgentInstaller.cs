@@ -395,6 +395,15 @@ public static class AgentInstaller
 
     // ───────────────────────────── 스킬 파일 출처 ─────────────────────────────
 
+    private static readonly HttpClient SharedHttpClient = CreateHttpClient();
+
+    private static HttpClient CreateHttpClient()
+    {
+        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"ModdingSupportTool/{AppPaths.Version}");
+        return client;
+    }
+
     /// <summary>key: "skills/&lt;스킬&gt;/..." 상대 경로(슬래시 구분)</summary>
     public static async Task<Dictionary<string, byte[]>> LoadSkillFilesAsync(string? source, Action<string> log, CancellationToken ct)
     {
@@ -418,13 +427,11 @@ public static class AgentInstaller
         if (Uri.TryCreate(resolved, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
         {
             // 원격 저장소의 최신 스킬 파일을 내려받는다. (파일 목록은 이 exe에 내장된 목록을 기준으로 한다)
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd($"ModdingSupportTool/{AppPaths.Version}");
             string baseUrl = resolved.TrimEnd('/');
             foreach (var relative in embedded.Select(e => e.Relative))
             {
                 string url = baseUrl + "/" + string.Join("/", relative.Split('/').Select(Uri.EscapeDataString));
-                files[relative] = await http.GetByteArrayAsync(url, ct);
+                files[relative] = await SharedHttpClient.GetByteArrayAsync(url, ct);
                 log($"  다운로드: {url}");
             }
             return files;
@@ -575,22 +582,24 @@ public static class AgentInstaller
         };
         foreach (var a in args) psi.ArgumentList.Add(a);
 
-        using var process = Process.Start(psi)!;
+        using var process = Process.Start(psi);
+        if (process == null) return (-1, $"프로세스를 시작할 수 없습니다: {path}");
         process.StandardInput.Close();
-        var stdout = process.StandardOutput.ReadToEndAsync(ct);
-        var stderr = process.StandardError.ReadToEndAsync(ct);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
+        var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
         try
         {
             await process.WaitForExitAsync(timeout.Token);
+            await Task.WhenAll(stdout, stderr);
         }
         catch (OperationCanceledException)
         {
-            try { process.Kill(entireProcessTree: true); } catch { /* 이미 종료됨 */ }
-            return (-1, "시간 초과");
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { /* 이미 종료됨 */ }
+            return (-1, ct.IsCancellationRequested ? "작업이 취소되었습니다" : "시간 초과");
         }
-        return (process.ExitCode, await stdout + await stderr);
+        return (process.ExitCode, stdout.Result + stderr.Result);
     }
 
     private static string QuoteForDisplay(string arg) => arg.Contains(' ') ? $"\"{arg}\"" : arg;
