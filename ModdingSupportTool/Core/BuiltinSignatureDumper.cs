@@ -356,30 +356,70 @@ public sealed class BuiltinSignatureDumper
 
         Type? baseType = type.BaseType != null && type.BaseType != typeof(object) && type.BaseType != typeof(ValueType) ? type.BaseType : null;
         Type[] interfaces = type.GetInterfaces();
-        FieldInfo[] fields = type.GetFields(flags).Where(f => !f.IsSpecialName).ToArray();
+
+        FieldInfo[] rawFields = type.GetFields(flags);
+        var fields = new List<FieldInfo>(rawFields.Length);
+        int omittedHere = 0;
+        for (int i = 0; i < rawFields.Length; i++)
+        {
+            var f = rawFields[i];
+            if (f.IsSpecialName) continue;
+            if (_stripInterop && IsInteropPlumbingField(f))
+            {
+                omittedHere++;
+                continue;
+            }
+            fields.Add(f);
+        }
+
         PropertyInfo[] properties = type.GetProperties(flags);
         EventInfo[] events = type.GetEvents(flags);
-        ConstructorInfo[] constructors = type.GetConstructors(flags);
-        MethodInfo[] methods = type.GetMethods(flags).Where(m => !m.IsSpecialName).ToArray();
 
-        if (_stripInterop)
+        ConstructorInfo[] rawConstructors = type.GetConstructors(flags);
+        var constructors = new List<ConstructorInfo>(rawConstructors.Length);
+        for (int i = 0; i < rawConstructors.Length; i++)
         {
-            int before = fields.Length + constructors.Length;
-            fields = fields.Where(f => !IsInteropPlumbingField(f)).ToArray();
-            constructors = constructors.Where(c => !IsInteropPlumbingConstructor(c)).ToArray();
-            Interlocked.Add(ref _omittedInteropMembers, before - fields.Length - constructors.Length);
+            var c = rawConstructors[i];
+            if (_stripInterop && IsInteropPlumbingConstructor(c))
+            {
+                omittedHere++;
+                continue;
+            }
+            constructors.Add(c);
+        }
+
+        if (omittedHere > 0) Interlocked.Add(ref _omittedInteropMembers, omittedHere);
+
+        MethodInfo[] rawMethods = type.GetMethods(flags);
+        var methods = new List<MethodInfo>(rawMethods.Length);
+        for (int i = 0; i < rawMethods.Length; i++)
+        {
+            var m = rawMethods[i];
+            if (!m.IsSpecialName) methods.Add(m);
         }
 
         // 파일에 실제로 등장하는 타입만으로 using을 만들고, 이름이 겹치는 타입은 네임스페이스를 붙인다.
         // (예: Il2CppSystem.Collections.Generic.List 를 System List 로 오인하지 않도록)
-        var referenced = new List<Type?> { baseType };
-        referenced.AddRange(interfaces);
-        referenced.AddRange(fields.Select(f => f.FieldType));
-        referenced.AddRange(properties.Select(p => p.PropertyType));
-        referenced.AddRange(events.Select(e => e.EventHandlerType));
-        referenced.AddRange(constructors.SelectMany(c => c.GetParameters()).Select(p => p.ParameterType));
-        referenced.AddRange(methods.Select(m => m.ReturnType));
-        referenced.AddRange(methods.SelectMany(m => m.GetParameters()).Select(p => p.ParameterType));
+        var referenced = new List<Type?>(1 + interfaces.Length + fields.Count + properties.Length + events.Length + constructors.Count * 2 + methods.Count * 2)
+        {
+            baseType
+        };
+        for (int i = 0; i < interfaces.Length; i++) referenced.Add(interfaces[i]);
+        for (int i = 0; i < fields.Count; i++) referenced.Add(fields[i].FieldType);
+        for (int i = 0; i < properties.Length; i++) referenced.Add(properties[i].PropertyType);
+        for (int i = 0; i < events.Length; i++) referenced.Add(events[i].EventHandlerType);
+        for (int i = 0; i < constructors.Count; i++)
+        {
+            var ps = constructors[i].GetParameters();
+            for (int j = 0; j < ps.Length; j++) referenced.Add(ps[j].ParameterType);
+        }
+        for (int i = 0; i < methods.Count; i++)
+        {
+            var m = methods[i];
+            referenced.Add(m.ReturnType);
+            var ps = m.GetParameters();
+            for (int j = 0; j < ps.Length; j++) referenced.Add(ps[j].ParameterType);
+        }
 
         var names = new TypeNameFormatter(info.Namespace, referenced, GetNamespaceIndex);
         info.Usings = names.Usings;
