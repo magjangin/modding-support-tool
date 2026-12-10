@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -26,6 +27,7 @@ public static class IsilInspector
     private const string NestedTypeMarker = "_NestedType_";
     private const int MethodListPreview = 30;
     private const int MaxSearchLimit = 500;
+    private static readonly SearchValues<char> WildcardOrDotChars = SearchValues.Create(".*?");
 
     /// <summary>
     /// ISIL 덤프 폴더에서 타입 하나 또는 특정 메서드의 본문(ISIL + Disassembly)을 읽고,
@@ -51,7 +53,8 @@ public static class IsilInspector
                                   "- ISIL 덤프가 최신인지 확인하세요: `ModdingSupportTool dump-isil <게임경로>`", true);
         }
 
-        var methods = ParseMethods(File.ReadAllLines(file));
+        string? trimmedMethod = string.IsNullOrWhiteSpace(methodName) ? null : methodName.Trim();
+        var methods = ParseMethods(file, trimmedMethod);
 
         var sb = new StringBuilder();
         sb.AppendLine($"# ISIL: {Path.GetFileNameWithoutExtension(file)}");
@@ -63,9 +66,9 @@ public static class IsilInspector
 
         // 2. 메서드 본문 출력 또는 메서드 목록 출력
         bool found = true;
-        if (!string.IsNullOrWhiteSpace(methodName))
+        if (trimmedMethod != null)
         {
-            found = AppendMethodBodies(sb, methods, methodName.Trim());
+            found = AppendMethodBodies(sb, methods, trimmedMethod);
         }
         else
         {
@@ -225,7 +228,7 @@ public static class IsilInspector
     {
         // 0. 흔한 경우(게임 코드의 단순 이름)는 전체 색인 없이 Assembly-CSharp 하위만 본다. CLI처럼 매번 새 프로세스일 때 색인 비용을 아낀다.
         string assemblyCSharp = Path.Combine(isilDir, "Assembly-CSharp");
-        if (!IsilFileIndex.IsCached(isilDir) && Directory.Exists(assemblyCSharp) && cleanType.IndexOfAny(new[] { '.', '*', '?' }) < 0)
+        if (!IsilFileIndex.IsCached(isilDir) && Directory.Exists(assemblyCSharp) && cleanType.AsSpan().IndexOfAny(WildcardOrDotChars) < 0)
         {
             string? quick = Directory.EnumerateFiles(assemblyCSharp, cleanType + ".txt", SearchOption.AllDirectories)
                 .OrderBy(p => p.Length)
@@ -249,14 +252,12 @@ public static class IsilInspector
 
             // 3. 중첩 클래스: SpecialSongManager.HideBmsInfo → SpecialSongManager_NestedType_HideBmsInfo.txt
             // Cpp2IL은 컴파일러 생성 이름의 < > | 문자를 _로 바꿔 파일명을 만든다.
-            string sanitized = Regex.Replace(cleanType, @"[<>|]", "_");
-            foreach (string candidate in new[] { cleanType, sanitized }.Distinct(StringComparer.Ordinal))
+            if (FindNestedTypeFile(index, cleanType) is { } nestedHit) return nestedHit;
+            string sanitized = cleanType.Replace('<', '_').Replace('>', '_').Replace('|', '_');
+            if (!string.Equals(sanitized, cleanType, StringComparison.Ordinal) &&
+                FindNestedTypeFile(index, sanitized) is { } sanitizedHit)
             {
-                foreach (string nested in new[] { candidate.Replace(".", NestedTypeMarker), candidate.Replace('.', '_') })
-                {
-                    if (index.ByName(nested).FirstOrDefault() is { } nestedExact) return nestedExact;
-                    if (index.Files.FirstOrDefault(f => f.Name.EndsWith(nested, StringComparison.OrdinalIgnoreCase)) is { } nestedSuffix) return nestedSuffix;
-                }
+                return sanitizedHit;
             }
         }
 
@@ -269,25 +270,61 @@ public static class IsilInspector
             .FirstOrDefault();
     }
 
-    private static List<IsilMethodInfo> ParseMethods(string[] lines)
+    private static IsilFile? FindNestedTypeFile(IsilFileIndex index, string candidate)
+    {
+        string withMarker = candidate.Replace(".", NestedTypeMarker);
+        if (index.ByName(withMarker).FirstOrDefault() is { } mExact) return mExact;
+        if (index.Files.FirstOrDefault(f => f.Name.EndsWith(withMarker, StringComparison.OrdinalIgnoreCase)) is { } mSuffix) return mSuffix;
+
+        string withUnderscore = candidate.Replace('.', '_');
+        if (index.ByName(withUnderscore).FirstOrDefault() is { } uExact) return uExact;
+        if (index.Files.FirstOrDefault(f => f.Name.EndsWith(withUnderscore, StringComparison.OrdinalIgnoreCase)) is { } uSuffix) return uSuffix;
+
+        return null;
+    }
+
+    private static List<IsilMethodInfo> ParseMethods(string filePath, string? targetMethod)
     {
         var list = new List<IsilMethodInfo>();
-        int i = 0;
-        while (i < lines.Length)
+        var bodyBuilder = new StringBuilder();
+        string? currentSig = null;
+        string? currentName = null;
+        int startLine = 0;
+        bool captureBody = false;
+        int lineNum = 0;
+
+        foreach (string line in File.ReadLines(filePath))
         {
-            if (!lines[i].StartsWith(MethodMarker, StringComparison.Ordinal))
+            lineNum++;
+            if (line.StartsWith(MethodMarker, StringComparison.Ordinal))
             {
-                i++;
+                if (currentSig != null)
+                {
+                    list.Add(new IsilMethodInfo(currentSig, currentName!, startLine, lineNum - 1, captureBody ? bodyBuilder.ToString() : string.Empty));
+                    bodyBuilder.Clear();
+                }
+
+                startLine = lineNum;
+                currentSig = line[MethodMarker.Length..].Trim();
+                currentName = ExtractMethodName(currentSig);
+                captureBody = targetMethod == null ||
+                              currentName.Equals(targetMethod, StringComparison.OrdinalIgnoreCase) ||
+                              currentSig.Contains(targetMethod, StringComparison.OrdinalIgnoreCase);
                 continue;
             }
 
-            int startLine = i + 1;
-            string sig = lines[i][MethodMarker.Length..].Trim();
-            int bodyStart = ++i;
-            while (i < lines.Length && !lines[i].StartsWith(MethodMarker, StringComparison.Ordinal)) i++;
-
-            list.Add(new IsilMethodInfo(sig, ExtractMethodName(sig), startLine, i, string.Join("\n", lines, bodyStart, i - bodyStart)));
+            if (currentSig != null && captureBody)
+            {
+                if (bodyBuilder.Length > 0) bodyBuilder.Append('\n');
+                bodyBuilder.Append(line);
+            }
         }
+
+        if (currentSig != null)
+        {
+            list.Add(new IsilMethodInfo(currentSig, currentName!, startLine, lineNum, captureBody ? bodyBuilder.ToString() : string.Empty));
+        }
+
         return list;
     }
 
@@ -336,9 +373,10 @@ public static class IsilInspector
             string? file = FindTypeFile(isilDir, cleanQuery);
             if (file == null || !File.Exists(file)) return null;
 
-            var methods = ParseMethods(File.ReadAllLines(file));
-            var hit = methods.FirstOrDefault(m => m.MethodName.Equals(methodName, StringComparison.OrdinalIgnoreCase))
-                      ?? methods.FirstOrDefault(m => m.Signature.Contains(methodName, StringComparison.OrdinalIgnoreCase));
+            string trimmedMethod = methodName.Trim();
+            var methods = ParseMethods(file, trimmedMethod);
+            var hit = methods.FirstOrDefault(m => m.MethodName.Equals(trimmedMethod, StringComparison.OrdinalIgnoreCase))
+                      ?? methods.FirstOrDefault(m => m.Signature.Contains(trimmedMethod, StringComparison.OrdinalIgnoreCase));
             if (hit == null) return null;
 
             var calls = new List<string>();
