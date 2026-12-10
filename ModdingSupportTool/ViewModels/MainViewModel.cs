@@ -38,7 +38,7 @@ public sealed class PresetItem
     public IRelayCommand ApplyCommand { get; }
 }
 
-public partial class MainViewModel : ViewModelBase
+public partial class MainViewModel : ViewModelBase, IDisposable
 {
     // 로그 창이 무한히 커지면 TextBox 레이아웃이 느려지므로 마지막 부분만 유지한다.
     private const int MaxLogChars = 200_000;
@@ -54,6 +54,7 @@ public partial class MainViewModel : ViewModelBase
     private Task _detectTask = Task.CompletedTask;
     private DumpPlan? _lastPlan;
     private bool _suppressDetection;
+    private bool _disposed;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSignatureDumperSelected))]
@@ -157,7 +158,7 @@ public partial class MainViewModel : ViewModelBase
 
     partial void OnInputPathChanged(string value)
     {
-        if (_suppressDetection) return;
+        if (_suppressDetection || _disposed) return;
         _detectTask = DetectBackendAsync(value, debounce: true);
     }
 
@@ -173,10 +174,20 @@ public partial class MainViewModel : ViewModelBase
     // 새 입력이 오면 이전 판별은 취소한다.
     private async Task DetectBackendAsync(string path, bool debounce)
     {
-        _detectCts?.Cancel();
-        _detectCts?.Dispose();
         var cts = new CancellationTokenSource();
-        _detectCts = cts;
+        var prev = Interlocked.Exchange(ref _detectCts, cts);
+        if (prev != null)
+        {
+            try { prev.Cancel(); }
+            catch (ObjectDisposedException) { }
+            prev.Dispose();
+        }
+
+        if (_disposed)
+        {
+            cts.Dispose();
+            return;
+        }
 
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -192,17 +203,24 @@ public partial class MainViewModel : ViewModelBase
             if (debounce) await Task.Delay(300, cts.Token);
             DetectedBackendText = "판별 중...";
             var plan = await Task.Run(() => DumpService.Plan(path, null, cts.Token), cts.Token);
-            if (!cts.IsCancellationRequested) ApplyDetection(plan);
+            if (!cts.IsCancellationRequested && !_disposed) ApplyDetection(plan);
         }
         catch (OperationCanceledException)
         {
             // 더 새로운 입력이 들어와서 이 판별은 버린다.
         }
+        catch (ObjectDisposedException)
+        {
+            // 종료 또는 재입력으로 토큰이 정리됨.
+        }
         catch (Exception ex)
         {
-            DetectedBackend = UnityBackend.Unknown;
-            DetectedBackendText = "판별 실패";
-            DetectionReasonText = ex.Message;
+            if (!_disposed)
+            {
+                DetectedBackend = UnityBackend.Unknown;
+                DetectedBackendText = "판별 실패";
+                DetectionReasonText = ex.Message;
+            }
         }
     }
 
@@ -288,7 +306,8 @@ public partial class MainViewModel : ViewModelBase
     {
         IsBusy = true;
         StatusMessage = "덤프 작업 진행 중...";
-        _cts = new CancellationTokenSource();
+        var cts = new CancellationTokenSource();
+        Interlocked.Exchange(ref _cts, cts)?.Dispose();
 
         AppendLog($"[{DateTime.Now:HH:mm:ss}] 덤프 작업을 시작합니다...");
 
@@ -328,8 +347,10 @@ public partial class MainViewModel : ViewModelBase
         finally
         {
             IsBusy = false;
-            _cts?.Dispose();
-            _cts = null;
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _cts, null, cts), cts))
+            {
+                cts.Dispose();
+            }
         }
     }
 
@@ -344,7 +365,8 @@ public partial class MainViewModel : ViewModelBase
 
         IsBusy = true;
         StatusMessage = "ISIL 덤프 진행 중...";
-        _cts = new CancellationTokenSource();
+        var cts = new CancellationTokenSource();
+        Interlocked.Exchange(ref _cts, cts)?.Dispose();
 
         AppendLog($"[{DateTime.Now:HH:mm:ss}] Cpp2IL ISIL 덤프를 시작합니다...");
 
@@ -379,8 +401,10 @@ public partial class MainViewModel : ViewModelBase
         finally
         {
             IsBusy = false;
-            _cts?.Dispose();
-            _cts = null;
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _cts, null, cts), cts))
+            {
+                cts.Dispose();
+            }
         }
     }
 
@@ -389,7 +413,10 @@ public partial class MainViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanCancelDump))]
     private void CancelDump()
     {
-        _cts?.Cancel();
+        var cts = Volatile.Read(ref _cts);
+        if (cts == null) return;
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { }
     }
 
     [RelayCommand]
@@ -510,10 +537,43 @@ public partial class MainViewModel : ViewModelBase
         if (_logBuffer.Length > MaxLogChars)
         {
             int cut = _logBuffer.Length - MaxLogChars;
-            int newline = _logBuffer.ToString(cut, Math.Min(4096, _logBuffer.Length - cut)).IndexOf('\n');
-            _logBuffer.Remove(0, newline >= 0 ? cut + newline + 1 : cut);
+            int searchEnd = Math.Min(_logBuffer.Length, cut + 4096);
+            int newlineOffset = -1;
+            for (int i = cut; i < searchEnd; i++)
+            {
+                if (_logBuffer[i] == '\n')
+                {
+                    newlineOffset = i;
+                    break;
+                }
+            }
+            _logBuffer.Remove(0, newlineOffset >= 0 ? newlineOffset + 1 : cut);
         }
 
         LogOutput = _logBuffer.ToString();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        _logTimer.Stop();
+
+        var detectCts = Interlocked.Exchange(ref _detectCts, null);
+        if (detectCts != null)
+        {
+            try { detectCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+            detectCts.Dispose();
+        }
+
+        var dumpCts = Interlocked.Exchange(ref _cts, null);
+        if (dumpCts != null)
+        {
+            try { dumpCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+            dumpCts.Dispose();
+        }
     }
 }
