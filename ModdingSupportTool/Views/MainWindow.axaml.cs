@@ -9,6 +9,7 @@ namespace ModdingSupportTool.Views;
 public partial class MainWindow : Window
 {
     private MainViewModel? _viewModel;
+    private bool _isClosed;
 
     public MainWindow()
     {
@@ -21,14 +22,28 @@ public partial class MainWindow : Window
         base.OnDataContextChanged(e);
         if (_viewModel != null) _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         _viewModel = DataContext as MainViewModel;
-        if (_viewModel != null) _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        if (_viewModel != null && !_isClosed) _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _isClosed = true;
+        if (_viewModel != null)
+        {
+            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _viewModel.Dispose();
+            _viewModel = null;
+        }
+        base.OnClosed(e);
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(MainViewModel.LogOutput))
+        if (_isClosed || e.PropertyName != nameof(MainViewModel.LogOutput)) return;
+
+        Dispatcher.UIThread.Post(() =>
         {
-            Dispatcher.UIThread.Post(() => LogScroll.ScrollToEnd(), DispatcherPriority.Background);
-        }
+            if (!_isClosed) LogScroll.ScrollToEnd();
+        }, DispatcherPriority.Background);
     }
 }

@@ -1,3 +1,4 @@
+using System;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
@@ -21,6 +22,7 @@ public partial class App : Application
             {
                 DataContext = new MainViewModel(),
             };
+            desktop.Exit += (_, _) => (desktop.MainWindow?.DataContext as IDisposable)?.Dispose();
         }
 
         base.OnFrameworkInitializationCompleted();
