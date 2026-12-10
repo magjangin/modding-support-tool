@@ -230,19 +230,41 @@ public sealed class ReferenceIndex
         string query = name.Trim();
         string stripped = StripGenericArguments(query);
 
-        foreach (var comparison in new[] { StringComparison.Ordinal, StringComparison.OrdinalIgnoreCase })
+        var ordinalHits = FindTypesCore(query, stripped, StringComparison.Ordinal);
+        if (ordinalHits.Count > 0) return ordinalHits;
+
+        var ignoreCaseHits = FindTypesCore(query, stripped, StringComparison.OrdinalIgnoreCase);
+        return ignoreCaseHits.Count > 0 ? ignoreCaseHits : Array.Empty<ReferenceType>();
+    }
+
+    private List<ReferenceType> FindTypesCore(string query, string stripped, StringComparison comparison)
+    {
+        var fullHits = new List<ReferenceType>();
+        var displayHits = new List<ReferenceType>();
+        var nameHits = new List<ReferenceType>();
+
+        foreach (var t in Types)
         {
-            var hits = Types.Where(t => t.FullName.Equals(query, comparison) || StripGenericArguments(t.FullName).Equals(stripped, comparison)).ToList();
-            if (hits.Count > 0) return hits;
-
-            hits = Types.Where(t => t.DisplayName.Equals(query, comparison) || StripGenericArguments(t.DisplayName).Equals(stripped, comparison)).ToList();
-            if (hits.Count > 0) return hits;
-
-            hits = Types.Where(t => t.Name.Equals(stripped, comparison)).ToList();
-            if (hits.Count > 0) return hits;
+            if (t.FullName.Equals(query, comparison) || StripGenericArguments(t.FullName).Equals(stripped, comparison))
+            {
+                fullHits.Add(t);
+            }
+            else if (fullHits.Count == 0)
+            {
+                if (t.DisplayName.Equals(query, comparison) || StripGenericArguments(t.DisplayName).Equals(stripped, comparison))
+                {
+                    displayHits.Add(t);
+                }
+                else if (displayHits.Count == 0 && t.Name.Equals(stripped, comparison))
+                {
+                    nameHits.Add(t);
+                }
+            }
         }
 
-        return Array.Empty<ReferenceType>();
+        if (fullHits.Count > 0) return fullHits;
+        if (displayHits.Count > 0) return displayHits;
+        return nameHits;
     }
 
     public IReadOnlyList<SearchHit> Search(string query, SearchScope scope = SearchScope.All, string? namespaceFilter = null, int limit = 30, bool includeGenerated = false) =>
@@ -280,14 +302,15 @@ public sealed class ReferenceIndex
             foreach (var member in type.Members)
             {
                 if (!InScope(member.Kind, scope)) continue;
+                int nameScore = matcher.Score(member.Name);
                 bool memberGen = member.IsCompilerGenerated;
                 if (memberGen && !allowGenerated)
                 {
-                    if (matcher.Score(member.Name) > 0 || matcher.Score(type.DisplayName + "." + member.Name) > 0) skippedGenerated++;
+                    if (nameScore > 0 || matcher.Score($"{type.DisplayName}.{member.Name}") > 0) skippedGenerated++;
                     continue;
                 }
 
-                int score = Math.Max(matcher.Score(member.Name), matcher.Score(type.DisplayName + "." + member.Name));
+                int score = Math.Max(nameScore, matcher.Score($"{type.DisplayName}.{member.Name}"));
                 if (score > 0) hits.Add(new SearchHit(type, member, score - Penalty(type) - (memberGen ? 30 : 0)));
             }
         }
