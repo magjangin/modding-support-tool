@@ -1,7 +1,7 @@
 # AGENTS.md — Modding Support Tool
 
 MelonLoader 모드(DLL) 작성용 C# 레퍼런스 생성기(Unity Mono / Il2Cpp). GUI(Avalonia) + CLI + MCP 서버가 단일 구현(`Agent/ModdingToolkit.cs`)을 공유한다.
-- **런타임/환경**: .NET 10(`win-x64` 단일 파일 배포), Mono(`*_Data/Managed` → `ilspycmd`), Il2Cpp(`MelonLoader/Il2CppAssemblies` → 내장 `SignatureDumper`, `cpp2il_out` / `IsilDump`). 검증 게임: Muse Dash 6.7.0, STARTRAIL Build `26455233` (MelonLoader v0.7.3, Cpp2IL `2022.1.0-pre-release.21`), DankaguPL, 2D Neon Cube.
+- **런타임/환경**: .NET 10(`win-x64` 단일 파일 배포), Avalonia `12.2.1` (현재 버전 `0.1.4`), Mono(`*_Data/Managed` → `ilspycmd`), Il2Cpp(`MelonLoader/Il2CppAssemblies` → 내장 `SignatureDumper`, `cpp2il_out` / `IsilDump`). 검증 게임: Muse Dash 6.7.0, STARTRAIL Build `26455233` (MelonLoader v0.7.3, Cpp2IL `2022.1.0-pre-release.21`), DankaguPL, 2D Neon Cube.
 - **출력·범위**: 기본 출력 `Decompiled/<게임이름>/` + `reference.json`. Unreal(`UE4SS`)·네이티브 완전 디컴파일은 범위 밖(REA Ghidra/IDA 몫).
 
 ## 항상 지킬 불변식 (Always-On Invariants)
