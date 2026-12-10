@@ -18,7 +18,7 @@ namespace ModdingSupportTool.Agent.Mcp;
 /// stdio 전송(줄 단위 JSON-RPC 2.0)으로 동작하는 최소 MCP 서버.
 /// Claude Code, Antigravity, Gemini CLI 등 MCP 클라이언트가 이 exe를 "ModdingSupportTool.exe mcp"로 띄워 도구를 호출한다.
 /// </summary>
-public sealed class McpServer
+public sealed class McpServer : IDisposable
 {
     private static readonly string[] SupportedProtocolVersions = { "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05" };
 
@@ -51,24 +51,46 @@ public sealed class McpServer
     public async Task<int> RunAsync(CancellationToken ct = default)
     {
         _log.WriteLine($"[mcp] {AppPaths.McpServerName} {AppPaths.Version} 시작 (stdio)");
-        using var reader = new StreamReader(_input, new UTF8Encoding(false));
+        using var reader = new StreamReader(_input, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: true, leaveOpen: true);
         var pending = new List<Task>();
 
-        while (!ct.IsCancellationRequested)
+        try
         {
-            string? line = await reader.ReadLineAsync(ct);
-            if (line == null) break; // 클라이언트가 stdin을 닫으면 종료
-            if (string.IsNullOrWhiteSpace(line)) continue;
+            while (!ct.IsCancellationRequested)
+            {
+                string? line = await reader.ReadLineAsync(ct);
+                if (line == null) break; // 클라이언트가 stdin을 닫으면 종료
+                if (string.IsNullOrWhiteSpace(line)) continue;
 
-            // 긴 작업 중에도 ping/cancel을 받을 수 있게 스레드 풀에서 처리한다.
-            // (대부분의 도구 처리기는 동기 코드라, 그냥 호출하면 끝날 때까지 이 읽기 루프가 멈춰 취소 알림도 못 받았다)
-            pending.RemoveAll(t => t.IsCompleted);
-            pending.Add(Task.Run(() => HandleLineAsync(line, ct), CancellationToken.None));
+                // 긴 작업 중에도 ping/cancel을 받을 수 있게 스레드 풀에서 처리한다.
+                // (대부분의 도구 처리기는 동기 코드라, 그냥 호출하면 끝날 때까지 이 읽기 루프가 멈춰 취소 알림도 못 받았다)
+                pending.RemoveAll(t => t.IsCompleted);
+                pending.Add(Task.Run(() => HandleLineSafeAsync(line, ct), CancellationToken.None));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 정상 종료 요청
         }
 
-        await Task.WhenAll(pending);
+        if (pending.Count > 0)
+        {
+            await Task.WhenAll(pending);
+        }
         _log.WriteLine("[mcp] 종료");
         return 0;
+    }
+
+    private async Task HandleLineSafeAsync(string line, CancellationToken ct)
+    {
+        try
+        {
+            await HandleLineAsync(line, ct);
+        }
+        catch (Exception ex)
+        {
+            _log.WriteLine($"[mcp:ERR] 요청 처리 중 예외: {ex.Message}");
+        }
     }
 
     private async Task HandleLineAsync(string line, CancellationToken ct)
@@ -277,16 +299,22 @@ public sealed class McpServer
     }
 
     /// <summary>"ModdingSupportTool.exe mcp [--ref 폴더]" 진입점. stdout은 프로토콜 전용이라 다른 출력은 stderr로 돌린다.</summary>
-    public static Task<int> RunStdioAsync(string? referenceDirectory)
+    public static async Task<int> RunStdioAsync(string? referenceDirectory)
     {
-        var stdin = Console.OpenStandardInput();
-        var stdout = Console.OpenStandardOutput();
-        var stderr = new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true };
+        using var stdin = Console.OpenStandardInput();
+        using var stdout = Console.OpenStandardOutput();
+        using var stderr = new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true };
         Console.SetOut(stderr);
         Console.SetError(stderr);
 
         var toolkit = new ModdingToolkit { DefaultReferenceDirectory = referenceDirectory };
-        return new McpServer(stdin, stdout, stderr, toolkit).RunAsync();
+        using var server = new McpServer(stdin, stdout, stderr, toolkit);
+        return await server.RunAsync();
+    }
+
+    public void Dispose()
+    {
+        _writeLock.Dispose();
     }
 }
 
