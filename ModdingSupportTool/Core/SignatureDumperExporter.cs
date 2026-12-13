@@ -10,9 +10,19 @@ namespace ModdingSupportTool.Core;
 /// </summary>
 public static class SignatureDumperExporter
 {
-    private const string CoreResourceName = "Export/SignatureDumper.cs";
+    private static readonly (string ResourceName, string FileName)[] CoreResources =
+    {
+        ("Export/SignatureDumper.cs", "SignatureDumper.cs"),
+        ("Export/SignatureDumper.Analysis.cs", "SignatureDumper.Analysis.cs"),
+        ("Export/SignatureDumper.Output.cs", "SignatureDumper.Output.cs")
+    };
 
-    public static readonly string[] ExportedFiles = { "SignatureDumper.csproj", "Program.cs", "SignatureDumper.cs", "README.md" };
+    public static readonly string[] ExportedFiles =
+    {
+        "SignatureDumper.csproj", "Program.cs",
+        "SignatureDumper.cs", "SignatureDumper.Analysis.cs", "SignatureDumper.Output.cs",
+        "README.md"
+    };
 
     private const string CsprojContent = """
 <Project Sdk="Microsoft.NET.Sdk">
@@ -28,6 +38,8 @@ public static class SignatureDumperExporter
     <Compile Remove="**\*.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="SignatureDumper.cs" />
+    <Compile Include="SignatureDumper.Analysis.cs" />
+    <Compile Include="SignatureDumper.Output.cs" />
   </ItemGroup>
 </Project>
 
@@ -172,14 +184,17 @@ dotnet run --framework net8.0 -- "<어셈블리폴더>" "./Decompiled" "Assembly
 
         await File.WriteAllTextAsync(Path.Combine(destinationDir, "SignatureDumper.csproj"), CsprojContent, utf8);
         await File.WriteAllTextAsync(Path.Combine(destinationDir, "Program.cs"), ProgramContent, utf8);
-        await File.WriteAllTextAsync(Path.Combine(destinationDir, "SignatureDumper.cs"), ReadCoreSource(), utf8);
+        foreach (var (resourceName, fileName) in CoreResources)
+        {
+            await File.WriteAllTextAsync(Path.Combine(destinationDir, fileName), ReadCoreSource(resourceName), utf8);
+        }
         await File.WriteAllTextAsync(Path.Combine(destinationDir, "README.md"), ReadmeContent, utf8);
     }
 
-    private static string ReadCoreSource()
+    private static string ReadCoreSource(string resourceName)
     {
-        using var stream = typeof(SignatureDumperExporter).Assembly.GetManifestResourceStream(CoreResourceName)
-            ?? throw new FileNotFoundException($"임베디드 덤퍼 소스를 찾을 수 없습니다: {CoreResourceName}");
+        using var stream = typeof(SignatureDumperExporter).Assembly.GetManifestResourceStream(resourceName)
+            ?? throw new FileNotFoundException($"임베디드 덤퍼 소스를 찾을 수 없습니다: {resourceName}");
         using var reader = new StreamReader(stream, Encoding.UTF8);
         return reader.ReadToEnd();
     }
