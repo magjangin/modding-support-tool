@@ -17,6 +17,8 @@
   <ItemGroup>
     <!-- "SignatureDumper 소스 내보내기"가 앱과 똑같은 덤퍼 코어를 내보내도록 소스 파일 자체를 리소스로 넣는다 -->
     <EmbeddedResource Include="Core\BuiltinSignatureDumper.cs" LogicalName="Export/SignatureDumper.cs" />
+    <EmbeddedResource Include="Core\BuiltinSignatureDumper.Analysis.cs" LogicalName="Export/SignatureDumper.Analysis.cs" />
+    <EmbeddedResource Include="Core\BuiltinSignatureDumper.Output.cs" LogicalName="Export/SignatureDumper.Output.cs" />
     <!-- agent install이 설치하는 스킬(MD) 파일. 원본은 저장소 루트의 agent/skills -->
     <EmbeddedResource Include="..\agent\skills\**\*" LogicalName="agent/skills/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
