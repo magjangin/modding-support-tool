@@ -7,7 +7,7 @@
 | 대상 | 버전 | 입력 |
 | :--- | :--- | :--- |
 | Muse Dash (PC) | 6.7.0 (Steam 밖 독립 사본 `H:\muse dash hwa`) | MelonLoader v0.7.3, Cpp2IL ISIL 덤프 (`H:\muse dash hwa\IsilDump`) 및 `cpp2il_out` |
-| Sixtar Gate STARTRAIL (Steam 1802720) | Build ID 26455233, 고정 안 함(`.acf` 패치 차단 없음) | MelonLoader v0.7.3 Open-Beta, Cpp2IL `2022.1.0-pre-release.21` `cpp2il_out` |
+| Sixtar Gate STARTRAIL (Steam 1802720) | Build ID 26455233 (현재 설치본 26945073), 고정 안 함(`.acf` 패치 차단 없음) | MelonLoader v0.7.3 Open-Beta, Cpp2IL `2022.1.0-pre-release.21` `cpp2il_out` |
 | DankaguPL | Il2CppDumper 출력 (32비트) | `Il2CppDumperOut/DankaguPL/DummyDll` (git 제외) |
 | 2D Neon Cube | Mono | `Managed` 폴더 → DummyDll 아님 오류 경로 확인용 |
 
