@@ -1,3 +1,5 @@
+[한국어](README.md) · [English](README.en.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
+
 # Modding Support Tool (Assembly C# Dumper)
 
 <p align="center">
