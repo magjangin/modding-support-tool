@@ -28,6 +28,13 @@
 - **[연동 상태]** — 에이전트별 스킬·MCP 등록 상태를 로그에 출력합니다.
 - **MCP 명령** — 다른 MCP 클라이언트에 직접 등록할 때 복사해서 쓰는 명령입니다.
 
+### 상태 표시·단축키·복사
+- **판별 배지 색** — `Unity IL2CPP`/`Unity Mono`는 초록, `미감지`·`판별 실패`는 주황으로 바뀌어 수동으로 엔진을 골라야 하는 상황이 바로 보입니다.
+- **상태 줄 색** — 진행 중은 파랑, 성공은 초록, 실패는 주황빛 빨강입니다. 덤프·ISIL 덤프가 끝나면 걸린 시간을 함께 보여 줍니다(예: `덤프 완료 (12.3초)`). 소리 알림이 없어도 결과를 색과 문구로 구분할 수 있습니다.
+- **단축키** — `Ctrl + Enter` 덤프 시작, `Esc` 작업 중지.
+- **[복사]** (MCP 명령 옆) — MCP 서버 실행 명령을 클립보드에 넣습니다. **[로그 복사]** — 전체 로그를 클립보드에 넣습니다(문제 보고·에이전트에 붙여 넣기용).
+- **로그 자동 스크롤** — 맨 아래를 보고 있을 때만 새 로그를 따라갑니다. 위로 올려 앞부분을 읽는 동안에는 끌어내리지 않고, 다시 맨 아래로 내리면 따라가기를 재개합니다.
+
 ---
 
 ## 2. 드래그 앤 드롭 / 더블 클릭 ([`run_dump.bat`](../run_dump.bat))
@@ -101,6 +108,8 @@ ModdingSupportTool.exe search-isil "InvokeHideBms" --type "SpecialSongManager" -
 - 경로도 옵션도 아닌 짧은 단어(예: `serach`)는 예전 덤프 형식으로 넘기지 않고 `알 수 없는 명령`과 가장 가까운 명령(`search`)을 알려 주며 종료 코드 1로 끝납니다.
 - `--engine`(CLI)·`engine`(MCP)은 `auto | signature | ilspy`(별칭 `signaturedumper`, `ilspycmd`)만 받습니다. 모르는 값은 예전처럼 조용히 `auto`로 바꾸지 않고 오류로 알립니다.
 - `dump-isil`도 `Ctrl + C`로 멈출 수 있고, Cpp2IL 자식 프로세스까지 정리한 뒤 종료 코드 2로 끝납니다.
+- 값이 필요한 옵션 바로 뒤에 다른 `--옵션`이 오면 그 옵션을 값으로 먹지 않습니다. 예전에는 `search "MoveNext" --include-generated --ref ".\Decompiled\MuseDash"`에서 `--include-generated`가 `--ref`를 값으로 가져가 경로가 검색어에 섞였습니다. `--include-generated`는 이제 값을 받지 않는 플래그입니다.
+- `agent install`의 범위는 `--scope user|project`가 우선이고, 없으면 `--project [폴더]`·`--project-scope`는 프로젝트 범위, `--user`는 사용자 범위입니다. 예전에는 `--project-scope`를 받아 놓고 무시해 사용자 전역에 설치했습니다. `--user`와 `--project`를 함께 주면 종료 코드 1로 알립니다.
 
 ### 종료 코드
 - `0`: 성공

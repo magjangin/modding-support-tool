@@ -13,10 +13,11 @@ internal sealed class CliArgs
         ["-k"] = "kind", ["-n"] = "limit", ["-m"] = "member", ["-c"] = "client", ["-s"] = "scope"
     };
 
-    // 값을 받지 않는 옵션
+    // 값을 받지 않는 옵션. cli·auto는 예전 명령 형식(`--cli`, `--auto`) 호환용으로 받아들이기만 한다.
     private static readonly HashSet<string> Flags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "help", "no-outline", "outline", "keep-interop", "full", "force", "dry-run", "no-mcp", "user", "project-scope", "cli", "auto", "overwrite"
+        "help", "no-outline", "outline", "keep-interop", "full", "force", "dry-run", "no-mcp", "user", "project-scope", "cli", "auto", "overwrite",
+        "include-generated"
     };
 
     private readonly Dictionary<string, string?> _options = new(StringComparer.OrdinalIgnoreCase);
@@ -48,8 +49,10 @@ internal sealed class CliArgs
                 value = name[(eq + 1)..];
                 name = name[..eq];
             }
-            else if (!Flags.Contains(name) && i + 1 < list.Count)
+            else if (!Flags.Contains(name) && i + 1 < list.Count && !LooksLikeOption(list[i + 1]))
             {
+                // 다음 토큰이 또 다른 --옵션이면 값으로 먹지 않는다. (`--ref --kind method`처럼 값을 빠뜨렸을 때
+                // --kind가 경로로 들어가고 method가 검색어에 섞이던 문제)
                 value = list[++i];
             }
 
@@ -57,6 +60,9 @@ internal sealed class CliArgs
         }
         return result;
     }
+
+    private static bool LooksLikeOption(string token) =>
+        (token.StartsWith("--", StringComparison.Ordinal) && token.Length > 2) || Aliases.ContainsKey(token);
 
     public bool Has(string name) => _options.ContainsKey(name);
 

@@ -278,7 +278,15 @@ public static class CliRunner
             return BadInput;
         }
 
-        string scope = (a.Get("scope") ?? (a.Has("project") ? "project" : "user")).ToLowerInvariant();
+        // --scope가 우선이고, 없으면 --project(폴더 지정 포함)·--project-scope는 프로젝트 범위, --user는 사용자 범위다.
+        // 예전에는 --project-scope를 받아 놓고 읽지 않아 사용자 전역에 설치되었다.
+        bool wantsProject = a.Has("project") || a.Has("project-scope");
+        if (a.Get("scope") == null && wantsProject && a.Has("user"))
+        {
+            Console.Error.WriteLine("[오류] --user와 --project(--project-scope)를 함께 줄 수 없습니다. --scope user|project 중 하나만 지정하세요.");
+            return BadInput;
+        }
+        string scope = (a.Get("scope") ?? (wantsProject ? "project" : "user")).ToLowerInvariant();
         if (scope is not ("user" or "project"))
         {
             Console.Error.WriteLine($"알 수 없는 범위: {scope} (user | project)");

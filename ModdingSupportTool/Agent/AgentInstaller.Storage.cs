@@ -67,6 +67,8 @@ public static partial class AgentInstaller
         foreach (var file in Directory.EnumerateFiles(skillsDir, "*", SearchOption.AllDirectories))
         {
             string relative = "skills/" + Path.GetRelativePath(skillsDir, file).Replace('\\', '/');
+            // skills 폴더 바로 아래 파일(README 등)은 스킬이 아니다. 그대로 두면 사용자 스킬 폴더 루트에 파일이 흩어진다.
+            if (relative.Count(c => c == '/') < 2) continue;
             if (relative.EndsWith("/" + MarkerFileName, StringComparison.OrdinalIgnoreCase) || relative.EndsWith("/references/local-install.md", StringComparison.OrdinalIgnoreCase)) continue;
             files[relative] = await File.ReadAllBytesAsync(file, ct);
         }
@@ -162,8 +164,17 @@ public static partial class AgentInstaller
         if (File.Exists(file) && !File.Exists(backup)) File.Copy(file, backup);
 
         string temp = file + ".mst-tmp";
-        File.WriteAllText(temp, root.ToJsonString(IndentedJson) + Environment.NewLine, new UTF8Encoding(false));
-        File.Move(temp, file, overwrite: true);
+        try
+        {
+            File.WriteAllText(temp, root.ToJsonString(IndentedJson) + Environment.NewLine, new UTF8Encoding(false));
+            File.Move(temp, file, overwrite: true);
+        }
+        catch
+        {
+            // 쓰기·교체에 실패하면 원본은 그대로이고, 반쯤 쓴 임시 파일만 남으므로 지운다.
+            try { File.Delete(temp); } catch (Exception) { /* 지우지 못해도 원래 오류를 알린다 */ }
+            throw;
+        }
     }
 
     // ───────────────────────────── 외부 CLI ─────────────────────────────
@@ -204,7 +215,17 @@ public static partial class AgentInstaller
         };
         foreach (var a in args) psi.ArgumentList.Add(a);
 
-        using var process = Process.Start(psi);
+        Process? started;
+        try
+        {
+            started = Process.Start(psi);
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            // 권한 없음·손상된 실행 파일·지원하지 않는 형식이면 예외가 그대로 GUI/CLI까지 올라가 설치 전체가 멈췄다.
+            return (-1, $"프로세스를 시작할 수 없습니다: {path} ({ex.Message})");
+        }
+        using var process = started;
         if (process == null) return (-1, $"프로세스를 시작할 수 없습니다: {path}");
         process.StandardInput.Close();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);

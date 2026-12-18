@@ -255,6 +255,8 @@ Il2Cpp면 인라인·Transpiler 불가·`TryCast` 같은 주의점을, Mono면 `
 - **공식 CLI 우선**: `~/.claude.json`은 Claude Code가 실행 중에도 쓰는 큰 상태 파일이라 직접 고치지 않고 `claude mcp add`로 등록합니다(같은 이름이 있으면 지우고 다시 등록 → exe 경로 갱신).
 - `references/local-install.md`를 생성해 설치된 스킬이 exe 경로와 CLI 대체 명령을 알게 합니다.
 - 공용 폴더(`.agents/skills`)는 한 번만 씁니다.
+- **스킬이 아닌 파일 제외**: 로컬 폴더 출처에서 `skills/` 바로 아래 파일(README 등)은 스킬로 취급하지 않습니다. 예전에는 사용자 스킬 폴더 루트에 그 파일을 쓰고 설치 실패로 끝났습니다.
+- **실패 처리**: 설정 파일 교체에 실패하면 `*.mst-tmp` 임시 파일을 지웁니다. `claude`/`gemini` CLI를 시작하지 못하면(권한·손상된 실행 파일) 예외로 설치 전체를 멈추지 않고 그 단계만 실패로 기록합니다. 제거 중 잠긴 스킬 폴더가 있으면 그 폴더만 건너뛰고 나머지는 계속 정리합니다.
 
 ---
 
@@ -266,6 +268,8 @@ Il2Cpp면 인라인·Transpiler 불가·`TryCast` 같은 주의점을, Mono면 `
 | 경로 입력 시 판별 | 키 입력마다 UI 스레드에서 최대 8단계 디렉터리 스캔 → 큰 폴더에서 창 멈춤 | 300ms 디바운스 → 백그라운드 실행 → 새 입력 시 취소, 탐색 4,000폴더 상한 |
 | 덤프 시작 직후 | 판별 중이면 엔진이 이전 값일 수 있음 | 판별 작업을 기다린 뒤 시작 |
 | 프리셋 버튼 | XAML에 하드코딩(코드와 이중 관리) | `PresetService.Presets`에서 생성, 없는 경로는 비활성화 |
+
+상태 줄은 `StatusKind`(`Idle`·`Busy`·`Success`·`Failure`)를 함께 바꿔 색으로 결과를 구분합니다. 덤프 작업은 필드(`_cts`)가 아니라 그 작업이 만든 토큰을 끝까지 쓰므로, 작업 중 창을 닫아도 `NullReferenceException`이 나지 않습니다. 판별을 기다리는 동안 누른 `작업 중지`도 반영됩니다(`WaitAsync`). `연동 상태`는 PATH·홈 폴더를 훑으므로 백그라운드에서 실행합니다.
 
 ---
 
@@ -294,8 +298,10 @@ Il2Cpp면 인라인·Transpiler 불가·`TryCast` 같은 주의점을, Mono면 `
 - **타입 찾기 순서**: 파일 이름 일치 → 네임스페이스 경로(`FormulaBase.StageBattleComponent` → `FormulaBase/StageBattleComponent.txt`) → 중첩(`Outer.Inner` → `Outer_NestedType_Inner`) → 끝 이름이 같은 가장 짧은 파일.
 - **검색** (`IsilInspector.Search`): `Partitioner` + PLINQ `AsOrdered().Take(limit+1)`로 병렬이면서 결과 순서가 고정됩니다. 예전 `Parallel.ForEach` + `ConcurrentBag`은 먼저 끝난 스레드 순으로 잘라 실행마다 결과가 달랐고, "총 N건"도 실제 총수가 아니었습니다. 지금은 `limit+1`개까지만 모아 "더 있음"만 알립니다.
 - **바이트 사전 필터** (`IsilTextMatcher`): 검색어가 ASCII면 파일을 UTF-16으로 디코딩하지 않고 UTF-8 바이트에서 첫 글자(대·소문자)를 `IndexOfAny`로 건너뛰며 `Ascii.EqualsIgnoreCase`로 비교합니다. 맞는 파일만 디코딩해 줄 단위로 봅니다.
-- **실패 보고**: `IsilReport.IsError`로 폴더 없음·타입/메서드 없음을 CLI 종료 코드 3, MCP `isError: true`로 알립니다. `IsilLocator.LooksLikeIsilDirectory`는 `Assembly-CSharp` 폴더 안에 `.txt`가 있어야 ISIL로 봅니다(C# 레퍼런스 덤프 폴더를 ISIL로 오인하던 문제).
+- **실패 보고**: `IsilReport.IsError`로 폴더 없음·타입/메서드 없음을 CLI 종료 코드 3, MCP `isError: true`로 알립니다. `IsilLocator.LooksLikeIsilDirectory`는 `Assembly-CSharp` 폴더 안에 `.txt`가 있으면 ISIL로 우선 판정합니다(C# 레퍼런스 덤프 폴더를 ISIL로 오인하던 문제).
 - **Cpp2IL 덤프** (`IsilDumper`): 종료 코드가 0이 아니면 실패입니다. 예전에는 실패해도 이전 덤프가 남아 있으면 성공으로 보고했습니다.
+- **게임 루트 오인 방지**: `Assembly-CSharp`가 없는 덤프를 위해 루트·하위 폴더의 `.txt`도 보조로 보지만, 게임 설치 루트(`*_Data`·`MelonLoader`·`UnityPlayer.dll`이 있는 폴더)에서는 보조 판정을 하지 않습니다. 예전에는 `steam_appid.txt`가 있는 게임 폴더를 ISIL 폴더로 오인해 "먼저 `dump-isil` 하세요" 대신 빈 결과를 돌려주었습니다.
+- **글자 수 한도**: `read_reference_type`·`inspect_isil_method`·`inspect_closures`의 `max_chars` 자르기는 `TextCut.Head`로 서로게이트 쌍(이모지 등)을 반으로 가르지 않습니다.
 
 ---
 

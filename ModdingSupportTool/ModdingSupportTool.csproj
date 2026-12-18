@@ -15,6 +15,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- tests/ModdingSupportTool.SelfTests가 internal 로직(CliArgs, TextCut, IsilTextMatcher)을 확인할 수 있게 한다 -->
+    <InternalsVisibleTo Include="ModdingSupportTool.SelfTests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- "SignatureDumper 소스 내보내기"가 앱과 똑같은 덤퍼 코어를 내보내도록 소스 파일 자체를 리소스로 넣는다 -->
     <EmbeddedResource Include="Core\BuiltinSignatureDumper.cs" LogicalName="Export/SignatureDumper.cs" />
     <EmbeddedResource Include="Core\BuiltinSignatureDumper.Analysis.cs" LogicalName="Export/SignatureDumper.Analysis.cs" />
