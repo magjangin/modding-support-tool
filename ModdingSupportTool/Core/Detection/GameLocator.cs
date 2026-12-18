@@ -92,9 +92,16 @@ public static class GameLocator
         string? appInfo = dataDir != null ? Path.Combine(dataDir, "app.info") : null;
         if (appInfo != null && File.Exists(appInfo))
         {
-            var lines = File.ReadAllLines(appInfo);
-            company = lines.Length > 0 && lines[0].Trim().Length > 0 ? lines[0].Trim() : null;
-            product = lines.Length > 1 && lines[1].Trim().Length > 0 ? lines[1].Trim() : null;
+            try
+            {
+                var lines = File.ReadAllLines(appInfo);
+                company = lines.Length > 0 && lines[0].Trim().Length > 0 ? lines[0].Trim() : null;
+                product = lines.Length > 1 && lines[1].Trim().Length > 0 ? lines[1].Trim() : null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // app.info를 일시적으로 읽지 못해도 게임 루트 정보는 돌려준다.
+            }
         }
 
         return new GameInfo(

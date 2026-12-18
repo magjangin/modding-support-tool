@@ -42,7 +42,11 @@ internal sealed class IsilTextMatcher
         }
 
         string text = Decode(bytes);
-        return text.Contains(Query, StringComparison.OrdinalIgnoreCase) ? text : null;
+        for (int i = 0; i < Tokens.Length; i++)
+        {
+            if (!text.Contains(Tokens[i], StringComparison.OrdinalIgnoreCase)) return null;
+        }
+        return text;
     }
 
     private static string Decode(byte[] bytes)
