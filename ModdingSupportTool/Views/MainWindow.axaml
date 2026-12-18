@@ -16,6 +16,37 @@
         <vm:MainViewModel />
     </Design.DataContext>
 
+    <!-- 단축키: Ctrl+Enter 덤프 시작, Esc 작업 중지 -->
+    <Window.KeyBindings>
+        <KeyBinding Gesture="Ctrl+Enter" Command="{Binding StartDumpCommand}" />
+        <KeyBinding Gesture="Escape" Command="{Binding CancelDumpCommand}" />
+    </Window.KeyBindings>
+
+    <!-- 상태 색: 소리 알림 없이도 결과를 한눈에 구분하도록 배지·상태 줄 색을 바꾼다 -->
+    <Window.Styles>
+        <Style Selector="Border.backendBadge">
+            <Setter Property="Background" Value="#0E3D30" />
+        </Style>
+        <Style Selector="Border.backendBadge > TextBlock">
+            <Setter Property="Foreground" Value="#4EC9B0" />
+        </Style>
+        <Style Selector="Border.backendBadge.unknown">
+            <Setter Property="Background" Value="#4A3511" />
+        </Style>
+        <Style Selector="Border.backendBadge.unknown > TextBlock">
+            <Setter Property="Foreground" Value="#E8B04B" />
+        </Style>
+        <Style Selector="TextBlock.status">
+            <Setter Property="Foreground" Value="#569CD6" />
+        </Style>
+        <Style Selector="TextBlock.status.success">
+            <Setter Property="Foreground" Value="#4EC9B0" />
+        </Style>
+        <Style Selector="TextBlock.status.failure">
+            <Setter Property="Foreground" Value="#F48771" />
+        </Style>
+    </Window.Styles>
+
     <Grid RowDefinitions="Auto, Auto, Auto, Auto, Auto, *" Margin="16">
 
         <!-- 1. Header / Engine Selection & Export Button -->
@@ -67,8 +98,9 @@
                 <Border Background="#1C1C1E" CornerRadius="6" Padding="10,6" BorderBrush="#333333" BorderThickness="1">
                     <Grid ColumnDefinitions="Auto, 8, Auto, 8, *, Auto, 12, Auto">
                         <TextBlock Grid.Column="0" Text="엔진 판별:" FontWeight="SemiBold" FontSize="12" Foreground="#888888" VerticalAlignment="Center" />
-                        <Border Grid.Column="2" Background="#0E3D30" CornerRadius="4" Padding="8,2" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding DetectedBackendText}" FontSize="11" FontWeight="Bold" Foreground="#4EC9B0" />
+                        <Border Grid.Column="2" Classes="backendBadge" Classes.unknown="{Binding !IsBackendKnown}"
+                                CornerRadius="4" Padding="8,2" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding DetectedBackendText}" FontSize="11" FontWeight="Bold" />
                         </Border>
                         <TextBlock Grid.Column="4" Text="{Binding DetectionReasonText}" FontSize="11" Foreground="#AAAAAA" VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DetectionReasonText}" />
@@ -172,10 +204,12 @@
                             ToolTip.Tip="이 PC에서 감지된 에이전트의 사용자 스킬 폴더에 스킬을 쓰고 MCP 서버를 등록합니다. 에이전트를 다시 시작하면 적용됩니다." />
                     <Button Content="연동 상태" Command="{Binding ShowAgentStatusCommand}" Padding="10,6" />
                 </StackPanel>
-                <Grid Grid.Row="1" Grid.ColumnSpan="2" ColumnDefinitions="Auto, 8, *" Margin="0,8,0,0">
+                <Grid Grid.Row="1" Grid.ColumnSpan="2" ColumnDefinitions="Auto, 8, *, 6, Auto" Margin="0,8,0,0">
                     <TextBlock Grid.Column="0" Text="MCP 명령:" FontSize="12" Foreground="#AAAAAA" VerticalAlignment="Center" />
                     <TextBox Grid.Column="2" Text="{Binding McpCommandText, Mode=OneWay}" IsReadOnly="True" FontSize="11"
                              FontFamily="Cascadia Code, Consolas, Courier New" />
+                    <Button Grid.Column="4" Content="복사" Command="{Binding CopyMcpCommandCommand}" FontSize="11" Padding="10,4"
+                            ToolTip.Tip="에이전트 설정에 직접 붙여 넣을 MCP 서버 실행 명령을 클립보드에 복사합니다." />
                 </Grid>
             </Grid>
         </Border>
@@ -186,7 +220,8 @@
                 <Button Grid.Column="0" Content="덤프 시작"
                         Command="{Binding StartDumpCommand}"
                         Background="#0E639C" Foreground="#FFFFFF"
-                        FontWeight="Bold" Padding="16,8" />
+                        FontWeight="Bold" Padding="16,8"
+                        ToolTip.Tip="단축키: Ctrl+Enter" />
                 <Button Grid.Column="2" Content="🔍 Cpp2IL ISIL 덤프"
                         Command="{Binding StartIsilDumpCommand}"
                         Background="#2D5A4C" Foreground="#FFFFFF"
@@ -195,7 +230,8 @@
                 <Button Grid.Column="4" Content="작업 중지"
                         Command="{Binding CancelDumpCommand}"
                         Background="#C5221F" Foreground="#FFFFFF"
-                        Padding="14,8" />
+                        Padding="14,8"
+                        ToolTip.Tip="단축키: Esc" />
                 <Button Grid.Column="6" Content="로그 비우기"
                         Command="{Binding ClearLogCommand}"
                         Padding="12,8" />
@@ -205,8 +241,10 @@
                                  IsVisible="{Binding IsBusy}"
                                  Width="120" Height="6" />
                     <TextBlock Text="{Binding StatusMessage}"
+                               Classes="status"
+                               Classes.success="{Binding IsStatusSuccess}"
+                               Classes.failure="{Binding IsStatusFailure}"
                                FontWeight="SemiBold"
-                               Foreground="#569CD6"
                                VerticalAlignment="Center" />
                 </StackPanel>
             </Grid>
@@ -215,7 +253,12 @@
         <!-- 6. Real-time Output Log Terminal -->
         <Border Grid.Row="5" Background="#181818" CornerRadius="8" BorderBrush="#333333" BorderThickness="1" Padding="10" MinHeight="150">
             <Grid RowDefinitions="Auto, *">
-                <TextBlock Grid.Row="0" Text="실시간 실행 로그" FontSize="11" Foreground="#666666" Margin="4,0,0,6" />
+                <Grid Grid.Row="0" ColumnDefinitions="*, Auto" Margin="4,0,0,6">
+                    <TextBlock Grid.Column="0" Text="실시간 실행 로그 (위로 스크롤하면 자동 스크롤이 멈추고, 맨 아래로 내리면 다시 따라갑니다)"
+                               FontSize="11" Foreground="#666666" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <Button Grid.Column="1" Content="로그 복사" Command="{Binding CopyLogCommand}" FontSize="11" Padding="8,2"
+                            ToolTip.Tip="문제를 보고하거나 에이전트에 붙여 넣을 수 있게 전체 로그를 클립보드에 복사합니다." />
+                </Grid>
                 <ScrollViewer Grid.Row="1" x:Name="LogScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                     <TextBox Text="{Binding LogOutput}"
                              IsReadOnly="True"

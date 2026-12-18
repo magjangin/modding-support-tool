@@ -257,6 +257,8 @@ Il2Cpp ならインライン化・Transpiler 不可・`TryCast` などの注意�
 - **公式 CLI 優先**: `~/.claude.json` は Claude Code が稼働中にも書き込む大きな状態ファイルのため直接編集せず、`claude mcp add` で登録します（同名があれば削除して再登録 → exe パス更新）。
 - `references/local-install.md` を生成し、インストール済みスキルが exe パスと代替 CLI コマンドを知れるようにします。
 - 共有フォルダ（`.agents/skills`）は 1 回だけ書き込みます。
+- **スキル以外のファイルを除外**: ローカルフォルダを取得元にした場合、`skills/` 直下のファイル（README など）はスキルとして扱いません。以前はそのファイルをユーザースキルフォルダのルートに書き込み、インストール失敗で終わっていました。
+- **失敗時の処理**: 設定ファイルの置換に失敗すると `*.mst-tmp` 一時ファイルを削除します。`claude`/`gemini` CLI を起動できない場合（権限・破損した実行ファイル）、例外でインストール全体を止めずにその段階だけを失敗として記録します。アンインストール中にロックされたスキルフォルダがあれば、そのフォルダだけ飛ばして残りの整理を続けます。
 
 ---
 
@@ -268,6 +270,8 @@ Il2Cpp ならインライン化・Transpiler 不可・`TryCast` などの注意�
 | パス入力時の判別 | キー入力ごとに UI スレッドで最大 8 階層のディレクトリ走査 → 巨大フォルダでウィンドウ停止 | 300ms デバウンス → バックグラウンド実行 → 新入力でキャンセル、探索 4,000 フォルダ上限 |
 | ダンプ開始直後 | 判別中だとエンジンが古い値の可能性 | 判別作業の完了を待ってから開始 |
 | プリセットボタン | XAML にハードコード（コードと二重管理） | `PresetService.Presets` から生成、存在しないパスは無効化 |
+
+ステータス行は `StatusKind`（`Idle`・`Busy`・`Success`・`Failure`）も合わせて変え、色で結果を区別します。ダンプ処理はフィールド（`_cts`）ではなくその処理が作ったトークンを最後まで使うため、作業中にウィンドウを閉じても `NullReferenceException` になりません。判別待ちの間に押した `작업 중지` も反映されます（`WaitAsync`）。`연동 상태` は PATH とホームフォルダを走査するのでバックグラウンドで実行します。
 
 ---
 
@@ -296,8 +300,10 @@ Il2Cpp ならインライン化・Transpiler 不可・`TryCast` などの注意�
 - **型検索順序**: ファイル名完全一致 → 名前空間パス（`FormulaBase.StageBattleComponent` → `FormulaBase/StageBattleComponent.txt`） → 入れ子（`Outer.Inner` → `Outer_NestedType_Inner`） → 末尾名が一致する最短ファイル。
 - **検索 (`IsilInspector.Search`)**: `Partitioner` + PLINQ `AsOrdered().Take(limit+1)` により並列かつ結果順序を固定します。以前の `Parallel.ForEach` + `ConcurrentBag` は先に終わったスレッド順で打ち切られるため実行ごとに結果が変わり、「計 N 件」も実際の総数ではありませんでした。現在は `limit+1` 件まで集めて「さらにあり」のみ知らせます。
 - **バイト事前フィルター (`IsilTextMatcher`)**: 検索語が ASCII ならファイルを UTF-16 にデコードせず、UTF-8 バイト列から先頭文字（大文字・小文字）を `IndexOfAny` でスキップしつつ `Ascii.EqualsIgnoreCase` で比較します。一致するファイルだけをデコードして行単位で見ます。
-- **失敗報告**: `IsilReport.IsError` でフォルダなし・型／メソッドなしを CLI 終了コード 3、MCP `isError: true` で通知します。`IsilLocator.LooksLikeIsilDirectory` は `Assembly-CSharp` フォルダ内に `.txt` がある場合のみ ISIL とみなします（C# リファレンスダンプフォルダを ISIL と誤認していた問題）。
+- **失敗報告**: `IsilReport.IsError` でフォルダなし・型／メソッドなしを CLI 終了コード 3、MCP `isError: true` で通知します。`IsilLocator.LooksLikeIsilDirectory` は `Assembly-CSharp` フォルダ内に `.txt` があれば優先して ISIL とみなします（C# リファレンスダンプフォルダを ISIL と誤認していた問題）。
 - **Cpp2IL ダンプ (`IsilDumper`)**: 終了コードが 0 でなければ失敗とします。以前は失敗しても前回のダンプが残っていれば成功と報告していました。
+- **ゲームルートの誤認防止**: `Assembly-CSharp` のないダンプのためにルート・サブフォルダの `.txt` も補助的に見ますが、ゲームのインストールルート（`*_Data`・`MelonLoader`・`UnityPlayer.dll` があるフォルダ）では補助判定を行いません。以前は `steam_appid.txt` があるゲームフォルダを ISIL フォルダと誤認し、「先に `dump-isil` してください」の案内ではなく空の結果を返していました。
+- **文字数上限**: `read_reference_type`・`inspect_isil_method`・`inspect_closures` の `max_chars` による切り詰めは `TextCut.Head` を使い、サロゲートペア（絵文字など）を半分に割りません。
 
 ---
 

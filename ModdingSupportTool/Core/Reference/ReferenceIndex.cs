@@ -431,7 +431,7 @@ public sealed partial class ReferenceIndex
     private static string Mods(SyntaxTokenList modifiers) =>
         modifiers.Count > 0 ? string.Join(" ", modifiers.Select(m => m.Text)) + " " : "";
 
-    private static string Truncate(string text, int max) => text.Length <= max ? text : text[..max] + "…";
+    private static string Truncate(string text, int max) => text.Length <= max ? text : TextCut.Head(text, max) + "…";
 
     // 여러 줄 파라미터·주석 등을 한 줄로 압축한다.
     internal static string Squash(string text)

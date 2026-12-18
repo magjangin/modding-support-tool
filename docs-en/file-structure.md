@@ -20,6 +20,7 @@ This document summarizes the project's folders and files by role. See [core-logi
 | [`docs/`](../docs) | Documentation. |
 | [`ModdingSupportTool/`](../ModdingSupportTool) | C# application. |
 | `Publish/`, `Decompiled/` | Publish output and default dump output (Git-ignored). |
+| [`tests/ModdingSupportTool.SelfTests/`](../tests/ModdingSupportTool.SelfTests) | Self-check that runs without external packages (`dotnet run --project tests/ModdingSupportTool.SelfTests`, exit code 1 on failure). Covers CLI option parsing, ISIL folder detection, the reference index, agent install (temporary home) and MCP responses. |
 
 ---
 
@@ -64,6 +65,7 @@ The **single source of truth** for the skill MDs. It can be installed directly a
 - [`BuiltinSignatureDumper.cs`](../ModdingSupportTool/Core/BuiltinSignatureDumper.cs) — Reflection signature dumper (shared source with standalone project, net472 compatible). Stream loading, dependency cache, Il2CppInterop member omission, parallel analysis/writing.
 - [`SignatureDumperExporter.cs`](../ModdingSupportTool/Core/SignatureDumperExporter.cs) — Extracts the file above from embedded resources and exports a standalone project.
 - [`RoslynOutliner.cs`](../ModdingSupportTool/Core/RoslynOutliner.cs) — AI outline stripping method/accessor bodies (parallel).
+- [`TextCut.cs`](../ModdingSupportTool/Core/TextCut.cs) — character-limit truncation that never splits a surrogate pair (shared by `max_chars`).
 - `Detection/`
   - [`UnityBackend.cs`](../ModdingSupportTool/Core/Detection/UnityBackend.cs) — `Unknown`, `Mono`, `Il2Cpp`
   - [`UnityBackendDetector.cs`](../ModdingSupportTool/Core/Detection/UnityBackendDetector.cs) — File-structure-based detection (scan limit & cancellation)
@@ -87,6 +89,7 @@ The **single source of truth** for the skill MDs. It can be installed directly a
 - [`DumpService.cs`](../ModdingSupportTool/Services/DumpService.cs) — Dump planning (`Plan`), target DLL resolution, running SignatureDumper/ilspycmd, outlining, writing `reference.json`, passing written contents (`CaptureWrittenSources`).
 - [`PresetService.cs`](../ModdingSupportTool/Services/PresetService.cs) — Rhythm game path presets (shared between GUI buttons and `--cli` default paths).
 - [`IFilePickerService.cs`](../ModdingSupportTool/Services/IFilePickerService.cs) / [`FilePickerService.cs`](../ModdingSupportTool/Services/FilePickerService.cs) — Avalonia file/folder picker abstraction.
+- [`ClipboardService.cs`](../ModdingSupportTool/Services/ClipboardService.cs) — main-window clipboard abstraction (`IClipboardService`, copies the MCP command and the log).
 
 ### 📂 `Models/`
 - [`DumpEngineType.cs`](../ModdingSupportTool/Models/DumpEngineType.cs) — `SignatureDumper`, `IlSpyCmd`.
@@ -95,6 +98,7 @@ The **single source of truth** for the skill MDs. It can be installed directly a
 - [`MainViewModel.cs`](../ModdingSupportTool/ViewModels/MainViewModel.cs) — Debounced background detection, batched log updates, preset items, dump/cancel/export/agent-install commands.
 - [`MainWindow.axaml`](../ModdingSupportTool/Views/MainWindow.axaml) — Header/engine selection, input/presets, output/options, AI agent integration, execution controls, log.
 - [`MainWindow.axaml.cs`](../ModdingSupportTool/Views/MainWindow.axaml.cs) — Auto-scrolls to bottom when new log entries arrive.
+  Follows only while you are at the bottom and keeps your position while you scroll up to read.
 
 ### 📂 `Assets/`
 - `app-icon.ico` / `app-icon.png` — Application icon. `avalonia-logo.ico` — Same icon kept for backward compatibility.

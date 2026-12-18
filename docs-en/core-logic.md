@@ -257,6 +257,8 @@ Implemented as line-delimited JSON-RPC 2.0 (stdio) with no external SDK.
 - **Official CLI preferred**: `~/.claude.json` is a large live state file written by Claude Code while running, so it is registered via `claude mcp add` instead of direct edits (removes and re-adds if the name exists to update the exe path).
 - Generates `references/local-install.md` so the installed skill knows the exe path and fallback CLI commands.
 - Shared folder (`.agents/skills`) is written only once.
+- **Non-skill files skipped**: with a local folder source, files directly under `skills/` (such as a README) are not treated as skills. Previously such a file was written into the root of the user's skills folder and the install ended as failed.
+- **Failure handling**: if replacing a config file fails, the `*.mst-tmp` temp file is removed. If the `claude`/`gemini` CLI cannot be started (permissions, damaged executable), only that step is recorded as failed instead of an exception stopping the whole install. During uninstall, a locked skill folder is skipped and the rest is still cleaned up.
 
 ---
 
@@ -268,6 +270,8 @@ Implemented as line-delimited JSON-RPC 2.0 (stdio) with no external SDK.
 | Path input detection | Up to 8-level directory scan on UI thread per keystroke → freezes on large folders | 300ms debounce → background task → canceled on new input, capped at 4,000 folders |
 | Right after starting dump | Engine could reflect a stale value if detection was mid-flight | Awaits pending detection before starting |
 | Preset buttons | Hardcoded in XAML (duplicated in code) | Generated from `PresetService.Presets`; missing paths are disabled |
+
+The status line also sets a `StatusKind` (`Idle`, `Busy`, `Success`, `Failure`) so the result is shown by color. A dump keeps using the token it created rather than the `_cts` field, so closing the window mid-dump no longer throws `NullReferenceException`. A `작업 중지` press while detection is still pending is honored too (`WaitAsync`). `연동 상태` scans PATH and the home folder, so it runs in the background.
 
 ---
 
@@ -296,8 +300,10 @@ Because it is a `WinExe`, it has no console by default. It attaches to the paren
 - **Type resolution order**: Exact filename match → namespace path (`FormulaBase.StageBattleComponent` → `FormulaBase/StageBattleComponent.txt`) → nested (`Outer.Inner` → `Outer_NestedType_Inner`) → shortest file with matching suffix name.
 - **Search (`IsilInspector.Search`)**: Uses `Partitioner` + PLINQ `AsOrdered().Take(limit+1)` for parallel yet deterministic ordering. The earlier `Parallel.ForEach` + `ConcurrentBag` truncated by whichever thread finished first, varying across runs and misreporting "total N hits". Now collects up to `limit+1` and indicates when more exist.
 - **Byte pre-filter (`IsilTextMatcher`)**: For ASCII queries, skips UTF-16 decoding and jumps directly across UTF-8 bytes using `IndexOfAny` on the first letter (upper/lower) and compares with `Ascii.EqualsIgnoreCase`. Only matching files are decoded and scanned line by line.
-- **Failure reporting**: `IsilReport.IsError` signals missing folders or missing types/methods via CLI exit code 3 and MCP `isError: true`. `IsilLocator.LooksLikeIsilDirectory` requires `.txt` files inside the `Assembly-CSharp` folder to count as ISIL (fixing misidentification of C# reference dump folders).
+- **Failure reporting**: `IsilReport.IsError` signals missing folders or missing types/methods via CLI exit code 3 and MCP `isError: true`. `IsilLocator.LooksLikeIsilDirectory` first looks for `.txt` files inside the `Assembly-CSharp` folder to count as ISIL (fixing misidentification of C# reference dump folders).
 - **Cpp2IL dump (`IsilDumper`)**: Non-zero exit codes report failure. Previously, leftover output from an earlier dump caused failed runs to report success.
+- **Game root is not an ISIL folder**: for dumps without `Assembly-CSharp`, `.txt` files at the root or in subfolders are still accepted as a fallback, but never in a game install root (a folder with `*_Data`, `MelonLoader` or `UnityPlayer.dll`). Previously a game folder containing `steam_appid.txt` was mistaken for an ISIL folder and returned empty results instead of the "run `dump-isil` first" hint.
+- **Character limits**: `max_chars` truncation in `read_reference_type`, `inspect_isil_method` and `inspect_closures` uses `TextCut.Head`, which never splits a surrogate pair (emoji and similar).
 
 ---
 

@@ -37,13 +37,26 @@ public partial class MainWindow : Window
         base.OnClosed(e);
     }
 
+    // 맨 아래에서 이 정도(px) 안쪽이면 "끝을 보고 있다"로 본다.
+    private const double FollowThreshold = 24;
+
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (_isClosed || e.PropertyName != nameof(MainViewModel.LogOutput)) return;
+
+        // 새 텍스트가 붙기 전 위치로 판단한다. 사용자가 위로 올려 앞부분을 읽는 중이면 끌어내리지 않는다.
+        bool following = IsScrolledToEnd();
+        if (!following) return;
 
         Dispatcher.UIThread.Post(() =>
         {
             if (!_isClosed) LogScroll.ScrollToEnd();
         }, DispatcherPriority.Background);
+    }
+
+    private bool IsScrolledToEnd()
+    {
+        double bottom = LogScroll.Offset.Y + LogScroll.Viewport.Height;
+        return LogScroll.Extent.Height - bottom <= FollowThreshold;
     }
 }

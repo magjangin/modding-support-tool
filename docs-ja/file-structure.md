@@ -20,6 +20,7 @@
 | [`docs/`](../docs) | ドキュメント。 |
 | [`ModdingSupportTool/`](../ModdingSupportTool) | C# アプリケーション。 |
 | `Publish/`, `Decompiled/` | 発行成果物、既定のダンプ出力（Git 管理対象外）。 |
+| [`tests/ModdingSupportTool.SelfTests/`](../tests/ModdingSupportTool.SelfTests) | 外部パッケージなしで動く自己点検（`dotnet run --project tests/ModdingSupportTool.SelfTests`、失敗時は終了コード 1）。CLI オプション解析、ISIL フォルダ判定、リファレンス索引、エージェントのインストール（一時ホーム）、MCP 応答を確認する。 |
 
 ---
 
@@ -64,6 +65,7 @@
 - [`BuiltinSignatureDumper.cs`](../ModdingSupportTool/Core/BuiltinSignatureDumper.cs) — リフレクションシグネチャダンパー（アプリ・独立プロジェクト共用ソース、net472 互換）。ストリーム読み込み、依存関係キャッシュ、Il2CppInterop メンバー省略、並列解析／書き込み。
 - [`SignatureDumperExporter.cs`](../ModdingSupportTool/Core/SignatureDumperExporter.cs) — 上記ファイルをリソースから取り出し独立プロジェクトとしてエクスポート。
 - [`RoslynOutliner.cs`](../ModdingSupportTool/Core/RoslynOutliner.cs) — メソッド・アクセサ本体を削除した AI アウトライン（並列）。
+- [`TextCut.cs`](../ModdingSupportTool/Core/TextCut.cs) — サロゲートペアを壊さない文字数切り詰め（`max_chars` 共通）。
 - `Detection/`
   - [`UnityBackend.cs`](../ModdingSupportTool/Core/Detection/UnityBackend.cs) — `Unknown`, `Mono`, `Il2Cpp`
   - [`UnityBackendDetector.cs`](../ModdingSupportTool/Core/Detection/UnityBackendDetector.cs) — ファイル構造ベースの判別（探索上限・キャンセル対応）
@@ -87,6 +89,7 @@
 - [`DumpService.cs`](../ModdingSupportTool/Services/DumpService.cs) — ダンプ計画（`Plan`）、対象 DLL 決定、SignatureDumper/ilspycmd 実行、アウトライン、`reference.json` 記録、ダンプ内容の受け渡し（`CaptureWrittenSources`）。
 - [`PresetService.cs`](../ModdingSupportTool/Services/PresetService.cs) — リズムゲームパスのプリセット（GUI ボタンと `--cli` 既定パスが同じ一覧を使用）。
 - [`IFilePickerService.cs`](../ModdingSupportTool/Services/IFilePickerService.cs) / [`FilePickerService.cs`](../ModdingSupportTool/Services/FilePickerService.cs) — Avalonia ファイル／フォルダ選択の抽象化。
+- [`ClipboardService.cs`](../ModdingSupportTool/Services/ClipboardService.cs) — メインウィンドウのクリップボード抽象化（`IClipboardService`、MCP コマンド・ログのコピー）。
 
 ### 📂 `Models/`
 - [`DumpEngineType.cs`](../ModdingSupportTool/Models/DumpEngineType.cs) — `SignatureDumper`, `IlSpyCmd`。
@@ -95,6 +98,7 @@
 - [`MainViewModel.cs`](../ModdingSupportTool/ViewModels/MainViewModel.cs) — デバウンス・バックグラウンド判別、ログまとめ更新、プリセット項目、ダンプ・キャンセル・エクスポート・エージェントインストールコマンド。
 - [`MainWindow.axaml`](../ModdingSupportTool/Views/MainWindow.axaml) — ヘッダー／エンジン選択、入力・プリセット、出力・オプション、AI エージェント連携、実行制御、ログ。
 - [`MainWindow.axaml.cs`](../ModdingSupportTool/Views/MainWindow.axaml.cs) — 新規ログ到着時に最下部へ自動スクロール。
+  一番下を見ているときだけ追従し、上にスクロールして読んでいる間は位置を保つ。
 
 ### 📂 `Assets/`
 - `app-icon.ico` / `app-icon.png` — アプリアイコン。`avalonia-logo.ico` — 後方互換用の同一アイコン。
