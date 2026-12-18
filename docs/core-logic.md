@@ -234,7 +234,10 @@ Il2Cpp면 인라인·Transpiler 불가·`TryCast` 같은 주의점을, Mono면 `
 - **취소**: `notifications/cancelled`의 `requestId`로 해당 호출의 `CancellationTokenSource`를 취소
 - **진행률**: `_meta.progressToken`이 있으면 덤프 로그를 `notifications/progress`로 보냄(300ms 간격 제한)
 - **stdout 보호**: MCP 모드에선 콘솔을 붙이지 않고, `Console.Out`을 stderr로 돌려 프로토콜 외 출력이 섞이지 않게 합니다
-- 도구 실행 오류는 JSON-RPC 오류가 아니라 `isError: true` 결과로, 알 수 없는 도구·필수 인자 누락은 `-32602`로 돌려줍니다
+- **오류 구분**: 도구 실행 오류와 **입력 검증 오류(필수 인자 누락, 알 수 없는 `engine` 값 등)**는 JSON-RPC 오류가 아니라 `isError: true` 결과로 돌려줍니다(MCP 2025-11-25 권장 — 모델이 메시지를 보고 인자를 고쳐 다시 호출). 알 수 없는 도구 이름, 문자열이 아닌 `name`만 `-32602` 프로토콜 오류입니다. 문자열이 아닌 `protocolVersion`은 최신 버전으로 협상합니다
+- **진행률 종료**: 도구가 끝나 응답을 보낸 뒤에는 그 요청의 `notifications/progress`를 더 보내지 않습니다. 여러 출력 콜백이 동시에 들어와도 300ms 창마다 한 번만 보냅니다
+- **로그 동기화**: 요청을 병렬로 처리하므로 stderr 로그 작성기를 `TextWriter.Synchronized`로 감쌉니다
+- **도구 주석·스키마**: `readOnlyHint` 외에 `destructiveHint`(덤프·ISIL 덤프·`overwrite` 가능한 템플릿만 true), `idempotentHint`를 명시하고, 입력 스키마에 `default`·`minimum`·`maximum`을 싣습니다
 
 ---
 
