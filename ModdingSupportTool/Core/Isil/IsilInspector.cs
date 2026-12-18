@@ -438,7 +438,7 @@ public static class IsilInspector
     private static readonly Regex IsilStringRegex = new(@"""([^""\r\n]{1,80})""", RegexOptions.Compiled);
 
     private static string Truncate(string text, int maxChars, string hint) =>
-        maxChars > 0 && text.Length > maxChars ? text[..maxChars] + $"\n... ({maxChars:N0}자에서 잘림. {hint})" : text;
+        maxChars > 0 && text.Length > maxChars ? TextCut.Head(text, maxChars) + $"\n... ({maxChars:N0}자에서 잘림. {hint})" : text;
 
     private static string CleanTypeName(string name)
     {

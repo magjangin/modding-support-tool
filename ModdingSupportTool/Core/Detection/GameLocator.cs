@@ -28,10 +28,7 @@ public static class GameLocator
             for (int level = 0; dir != null && level <= MaxParentLevels; level++, dir = Path.GetDirectoryName(dir))
             {
                 if (!Directory.Exists(dir)) continue;
-                string? dataDir = FindDataDirectory(dir);
-                bool hasMelonLoader = Directory.Exists(Path.Combine(dir, "MelonLoader"));
-                if (dataDir != null || hasMelonLoader || File.Exists(Path.Combine(dir, "UnityPlayer.dll")) ||
-                    File.Exists(Path.Combine(dir, "UnityCrashHandler64.exe")) || File.Exists(Path.Combine(dir, "UnityCrashHandler32.exe")))
+                if (IsGameRootCore(dir, out string? dataDir, out bool hasMelonLoader))
                 {
                     return Build(dir, dataDir, hasMelonLoader);
                 }
@@ -43,6 +40,31 @@ public static class GameLocator
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// 폴더 자체가 Unity 게임 설치 루트인지(상위로 올라가지 않고) 판정한다.
+    /// *_Data 폴더, MelonLoader 폴더, UnityPlayer.dll, UnityCrashHandler 중 하나가 있으면 루트로 본다.
+    /// </summary>
+    public static bool IsGameRoot(string? dir)
+    {
+        if (string.IsNullOrWhiteSpace(dir)) return false;
+        try
+        {
+            return Directory.Exists(dir) && IsGameRootCore(dir, out _, out _);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsGameRootCore(string dir, out string? dataDir, out bool hasMelonLoader)
+    {
+        dataDir = FindDataDirectory(dir);
+        hasMelonLoader = Directory.Exists(Path.Combine(dir, "MelonLoader"));
+        return dataDir != null || hasMelonLoader || File.Exists(Path.Combine(dir, "UnityPlayer.dll")) ||
+               File.Exists(Path.Combine(dir, "UnityCrashHandler64.exe")) || File.Exists(Path.Combine(dir, "UnityCrashHandler32.exe"));
     }
 
     private static string? FindDataDirectory(string dir)

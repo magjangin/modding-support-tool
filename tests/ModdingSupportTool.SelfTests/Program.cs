@@ -1,0 +1,241 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using ModdingSupportTool.Agent;
+using ModdingSupportTool.Agent.Mcp;
+using ModdingSupportTool.Cli;
+using ModdingSupportTool.Core;
+using ModdingSupportTool.Core.Detection;
+using ModdingSupportTool.Core.Isil;
+using ModdingSupportTool.Core.Reference;
+using ModdingSupportTool.Models;
+using ModdingSupportTool.Services;
+
+namespace ModdingSupportTool.SelfTests;
+
+/// <summary>
+/// 게임 없이 확인 가능한 회귀 점검 모음. 각 Check는 한 가지 동작만 확인하고, 실패하면 이유를 출력한다.
+/// </summary>
+internal static class Program
+{
+    private static int _passed;
+    private static readonly List<string> Failures = new();
+
+    private static async Task<int> Main()
+    {
+        Console.OutputEncoding = Encoding.UTF8;
+        string scratch = Path.Combine(Path.GetTempPath(), "mst-selftest-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(scratch);
+        try
+        {
+            TextCutTests();
+            CliArgsTests();
+            EngineParsingTests();
+            IsilTextMatcherTests();
+            IsilLocatorTests(Path.Combine(scratch, "isil"));
+            ReferenceIndexTests(Path.Combine(scratch, "ref"));
+            await AgentInstallerTests(Path.Combine(scratch, "agent"));
+            await McpServerTests();
+        }
+        finally
+        {
+            try { Directory.Delete(scratch, recursive: true); } catch (Exception) { /* 임시 폴더 정리 실패는 무시 */ }
+        }
+
+        Console.WriteLine();
+        Console.WriteLine($"통과 {_passed}개, 실패 {Failures.Count}개");
+        foreach (var f in Failures) Console.WriteLine("  [실패] " + f);
+        return Failures.Count == 0 ? 0 : 1;
+    }
+
+    private static void Check(string name, bool condition, string? detail = null)
+    {
+        if (condition)
+        {
+            _passed++;
+            Console.WriteLine("  ok  " + name);
+        }
+        else
+        {
+            Failures.Add(detail == null ? name : $"{name}: {detail}");
+            Console.WriteLine("  FAIL " + name + (detail == null ? "" : " — " + detail));
+        }
+    }
+
+    private static void TextCutTests()
+    {
+        Console.WriteLine("[TextCut]");
+        Check("짧으면 그대로", TextCut.Head("abc", 10) == "abc");
+        Check("한도에서 자름", TextCut.Head("abcdef", 3) == "abc");
+        string emoji = "ab\U0001F600cd"; // a b [high][low] c d
+        string cut = TextCut.Head(emoji, 3);
+        Check("서로게이트 쌍을 반으로 가르지 않음", cut == "ab", $"'{cut}' ({cut.Length})");
+        Check("한도 0이면 자르지 않음", TextCut.Head("abc", 0) == "abc");
+    }
+
+    private static void CliArgsTests()
+    {
+        Console.WriteLine("[CliArgs]");
+        var a = CliArgs.Parse(new[] { "MoveNext", "--include-generated", "--ref", @".\Decompiled\MuseDash" });
+        Check("--include-generated는 값을 먹지 않음", a.Has("include-generated") && a.Get("ref") == @".\Decompiled\MuseDash",
+            $"ref={a.Get("ref")}");
+        Check("검색어는 위치 인자 하나", a.Positionals.Count == 1 && a.Positionals[0] == "MoveNext", string.Join("|", a.Positionals));
+
+        var b = CliArgs.Parse(new[] { "Foo", "--ref", "--kind", "method" });
+        Check("값 없는 --ref가 다음 옵션을 먹지 않음", b.Get("ref") == null && b.Get("kind") == "method", $"ref={b.Get("ref")}, kind={b.Get("kind")}");
+
+        var c = CliArgs.Parse(new[] { "install", "--project", "--dry-run" });
+        Check("--project 뒤의 --dry-run이 폴더로 들어가지 않음", c.Has("project") && c.Get("project") == null && c.Has("dry-run"));
+
+        var d = CliArgs.Parse(new[] { "--limit=5", "-k", "type" });
+        Check("--name=value 형식과 짧은 별칭", d.GetInt("limit", 0) == 5 && d.Get("kind") == "type");
+    }
+
+    private static void EngineParsingTests()
+    {
+        Console.WriteLine("[DumpService.TryParseEngine]");
+        Check("auto는 null(자동)", DumpService.TryParseEngine("auto", out var e1) && e1 == null);
+        Check("빈 값도 자동", DumpService.TryParseEngine("", out var e2) && e2 == null);
+        Check("sig 별칭", DumpService.TryParseEngine("SIG", out var e3) && e3 == DumpEngineType.SignatureDumper);
+        Check("ilspycmd 별칭", DumpService.TryParseEngine("ilspycmd", out var e4) && e4 == DumpEngineType.IlSpyCmd);
+        Check("오타는 거부", !DumpService.TryParseEngine("ilspyy", out _));
+    }
+
+    private static void IsilTextMatcherTests()
+    {
+        Console.WriteLine("[IsilTextMatcher]");
+        byte[] hay = Encoding.ASCII.GetBytes("Call Il2CppSystem.Object::ToString ; mov rax");
+        Check("대소문자 무시 검색", IsilTextMatcher.ContainsAsciiIgnoreCase(hay, Encoding.ASCII.GetBytes("tostring")));
+        Check("없는 단어", !IsilTextMatcher.ContainsAsciiIgnoreCase(hay, Encoding.ASCII.GetBytes("movnext")));
+        Check("끝에 걸친 부분 일치는 아님", !IsilTextMatcher.ContainsAsciiIgnoreCase(hay, Encoding.ASCII.GetBytes("raxx")));
+    }
+
+    private static void IsilLocatorTests(string root)
+    {
+        Console.WriteLine("[IsilLocator]");
+        // 아직 ISIL 덤프를 하지 않은 게임 루트: steam_appid.txt가 있어도 ISIL 폴더로 보면 안 된다.
+        string game = Path.Combine(root, "Game");
+        Directory.CreateDirectory(Path.Combine(game, "Game_Data", "il2cpp_data"));
+        File.WriteAllText(Path.Combine(game, "UnityPlayer.dll"), "");
+        File.WriteAllText(Path.Combine(game, "steam_appid.txt"), "774171");
+        Check("게임 루트는 ISIL 폴더가 아님", !IsilLocator.LooksLikeIsilDirectory(game, out _));
+        Check("덤프가 없으면 안내 메시지", IsilLocator.FindIsilDirectory(game, out var problem) == null && problem != null && problem.Contains("dump-isil"));
+
+        string dump = Path.Combine(game, "IsilDump", "Assembly-CSharp");
+        Directory.CreateDirectory(dump);
+        File.WriteAllText(Path.Combine(dump, "PlayerController.txt"), "Method: Update\n");
+        string? found = IsilLocator.FindIsilDirectory(game, out _);
+        Check("게임 루트를 주면 IsilDump를 찾음", found != null && Path.GetFileName(found) == "IsilDump", found);
+
+        // Assembly-CSharp가 없는 덤프(보조 판정)는 계속 인식한다.
+        string other = Path.Combine(root, "OtherDump", "GameCode");
+        Directory.CreateDirectory(other);
+        File.WriteAllText(Path.Combine(other, "Foo.txt"), "x");
+        Check("Assembly-CSharp 없는 덤프도 인식", IsilLocator.LooksLikeIsilDirectory(Path.Combine(root, "OtherDump"), out _));
+    }
+
+    private static void ReferenceIndexTests(string root)
+    {
+        Console.WriteLine("[ReferenceIndex]");
+        string module = Path.Combine(root, "Assembly-CSharp");
+        Directory.CreateDirectory(module);
+        File.WriteAllText(Path.Combine(module, "PlayerController.cs"), """
+            namespace Game.Core
+            {
+                public class PlayerController
+                {
+                    public int Hp;
+                    public void TakeDamage(int amount) { }
+                    private System.Collections.IEnumerator Respawn() { yield break; }
+                    private sealed class <Respawn>d__12 { }
+                }
+            }
+            """);
+
+        var index = ReferenceIndex.Load(root);
+        Check("타입 색인", index.FindTypes("PlayerController").Count == 1);
+        var hits = index.Search("TakeDamage");
+        Check("메서드 검색", hits.Any(h => h.Member?.Name == "TakeDamage"));
+        var generated = index.Search("Respawn", SearchScope.All, null, 30, includeGenerated: false, out int skipped);
+        Check("컴파일러 생성 타입은 기본 결과에서 빠짐", generated.All(h => !h.Type.IsCompilerGenerated) && skipped >= 0);
+
+        var toolkit = new ModdingToolkit();
+        var read = toolkit.ReadType("PlayerController", root, null, includeBodies: false, maxChars: 40);
+        Check("read_reference_type 글자 수 한도 안내", !read.IsError && read.Text.Contains("40자에서 잘림"), read.Text[..Math.Min(200, read.Text.Length)]);
+    }
+
+    private static async Task AgentInstallerTests(string root)
+    {
+        Console.WriteLine("[AgentInstaller]");
+        string skills = Path.Combine(root, "src", "skills");
+        Directory.CreateDirectory(Path.Combine(skills, "demo-skill"));
+        File.WriteAllText(Path.Combine(skills, "README.md"), "not a skill");
+        File.WriteAllText(Path.Combine(skills, "demo-skill", "SKILL.md"), "---\nname: demo-skill\n---\n");
+
+        var log = new List<string>();
+        var files = await AgentInstaller.LoadSkillFilesAsync(Path.Combine(root, "src"), log.Add, CancellationToken.None);
+        Check("skills 루트의 README는 스킬로 읽지 않음", files.Keys.SequenceEqual(new[] { "skills/demo-skill/SKILL.md" }), string.Join(",", files.Keys));
+
+        string home = Path.Combine(root, "home");
+        Directory.CreateDirectory(home);
+        bool ok = await AgentInstaller.InstallAsync(new AgentInstallOptions
+        {
+            Clients = { AgentClient.Claude },
+            UserScope = true,
+            Source = Path.Combine(root, "src"),
+            HomeDirectory = home,
+            RegisterMcp = true
+        }, log.Add);
+        string installed = Path.Combine(home, ".claude", "skills", "demo-skill");
+        Check("테스트 홈에 스킬 설치", ok && File.Exists(Path.Combine(installed, "SKILL.md")) && File.Exists(Path.Combine(installed, AgentInstaller.MarkerFileName)),
+            string.Join(" / ", log));
+        Check("스킬 폴더 루트에 파일이 흩어지지 않음", !File.Exists(Path.Combine(home, ".claude", "skills", "README.md")));
+        var claudeJson = JsonNode.Parse(File.ReadAllText(Path.Combine(home, ".claude.json")));
+        Check("MCP 항목 병합", claudeJson?["mcpServers"]?[AppPaths.McpServerName]?["args"]?[0]?.GetValue<string>() == "mcp");
+        Check("임시 파일이 남지 않음", !File.Exists(Path.Combine(home, ".claude.json.mst-tmp")));
+
+        bool removed = await AgentInstaller.UninstallAsync(new AgentInstallOptions
+        {
+            Clients = { AgentClient.Claude },
+            UserScope = true,
+            HomeDirectory = home,
+            RegisterMcp = true
+        }, log.Add);
+        Check("제거", removed && !Directory.Exists(installed));
+    }
+
+    private static async Task McpServerTests()
+    {
+        Console.WriteLine("[McpServer]");
+        string requests = string.Join("\n",
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":7}}""",
+            """{"jsonrpc":"2.0","id":2,"method":"tools/list"}""",
+            """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_reference","arguments":{}}}""",
+            """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":42}}""",
+            """{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"no_such_tool","arguments":{}}}""") + "\n";
+
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes(requests));
+        using var output = new MemoryStream();
+        using (var server = new McpServer(input, output, TextWriter.Null, new ModdingToolkit()))
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await server.RunAsync(timeout.Token);
+        }
+
+        var responses = Encoding.UTF8.GetString(output.ToArray())
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => JsonNode.Parse(l)!)
+            .Where(n => n["id"] != null)
+            .ToDictionary(n => n["id"]!.GetValue<int>());
+
+        Check("응답 5개", responses.Count == 5, $"{responses.Count}개");
+        Check("숫자 protocolVersion은 최신으로 협상", responses.TryGetValue(1, out var init) && init["result"]?["protocolVersion"]?.GetValue<string>() == "2025-11-25");
+        var tools = responses.TryGetValue(2, out var list) ? list["result"]?["tools"]?.AsArray() : null;
+        Check("도구 11개", tools?.Count == 11, $"{tools?.Count}");
+        var destructive = tools?.Where(t => t?["annotations"]?["destructiveHint"]?.GetValue<bool>() == true).Select(t => t!["name"]!.GetValue<string>()).OrderBy(n => n).ToList();
+        Check("destructiveHint는 쓰기 도구 3개뿐", destructive != null && destructive.SequenceEqual(new[] { "dump_game_isil", "dump_game_reference", "generate_melon_mod_project" }),
+            destructive == null ? null : string.Join(",", destructive));
+        Check("필수 인자 누락은 isError 결과", responses.TryGetValue(3, out var missing) && missing["result"]?["isError"]?.GetValue<bool>() == true);
+        Check("이름이 문자열이 아니면 -32602", responses.TryGetValue(4, out var badName) && badName["error"]?["code"]?.GetValue<int>() == -32602);
+        Check("모르는 도구는 -32602", responses.TryGetValue(5, out var unknown) && unknown["error"]?["code"]?.GetValue<int>() == -32602);
+    }
+}
