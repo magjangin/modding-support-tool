@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using ModdingSupportTool.Core;
 using ModdingSupportTool.Core.Detection;
 using ModdingSupportTool.Core.Reference;
 
@@ -100,7 +101,7 @@ public sealed partial class ModdingToolkit
 
         int max = maxChars <= 0 ? 40000 : maxChars;
         bool truncated = code.Length > max;
-        if (truncated) code = code[..max];
+        if (truncated) code = TextCut.Head(code, max);
 
         var sb = new StringBuilder();
         sb.AppendLine($"{what}");

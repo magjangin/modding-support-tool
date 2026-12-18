@@ -120,7 +120,9 @@ public static class IsilLocator
     }
 
     /// <summary>
-    /// 해당 폴더가 ISIL 덤프인지 확인한다 (.txt 파일들이 있거나 Assembly-CSharp 하위 폴더가 있는지 확인).
+    /// 해당 폴더가 ISIL 덤프인지 확인한다.
+    /// 1순위는 Assembly-CSharp 폴더 안의 .txt다. Assembly-CSharp가 없는 게임을 위해 루트·하위 폴더의 .txt도 보지만,
+    /// 게임 설치 루트(steam_appid.txt·readme.txt 같은 .txt가 흔하다)에서는 이 보조 판정을 쓰지 않는다.
     /// </summary>
     public static bool LooksLikeIsilDirectory(string dir, out string resolved)
     {
@@ -140,6 +142,10 @@ public static class IsilLocator
             // 1. Assembly-CSharp 폴더 안에 .txt가 있거나 (C# 레퍼런스 덤프 폴더도 Assembly-CSharp 하위 폴더가 있어서 폴더만 보면 오인한다)
             string assemblyCSharp = Path.Combine(dir, "Assembly-CSharp");
             if (Directory.Exists(assemblyCSharp) && Directory.EnumerateFiles(assemblyCSharp, "*.txt", SearchOption.AllDirectories).Any()) return true;
+
+            // 게임 루트는 ISIL 덤프가 아니다. 여기서 보조 판정을 하면 아직 덤프하지 않은 게임 폴더를
+            // ISIL 폴더로 오인해 "먼저 dump-isil 하세요" 안내 대신 빈 검색 결과를 돌려주게 된다.
+            if (GameLocator.IsGameRoot(dir)) return false;
 
             // 2. 직접 .txt 파일이 존재하는지 확인
             if (Directory.EnumerateFiles(dir, "*.txt").Any()) return true;

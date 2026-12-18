@@ -300,7 +300,7 @@ public sealed partial class ClosureInspector : IDisposable
         string text = writer.Finish();
         if (maxChars > 0 && text.Length > maxChars)
         {
-            text = text[..maxChars] + $"\n(… {maxChars:N0}자에서 잘림. method로 범위를 좁히세요)";
+            text = TextCut.Head(text, maxChars) + $"\n(… {maxChars:N0}자에서 잘림. method로 범위를 좁히세요)";
         }
         return new ClosureReport(text);
     }

@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -38,6 +39,9 @@ public sealed class PresetItem
     public IRelayCommand ApplyCommand { get; }
 }
 
+/// <summary>상태 줄 색을 정하는 결과 종류. 소리 없이도 성공·실패를 한눈에 구분하게 한다.</summary>
+public enum StatusKind { Idle, Busy, Success, Failure }
+
 public partial class MainViewModel : ViewModelBase, IDisposable
 {
     // 로그 창이 무한히 커지면 TextBox 레이아웃이 느려지므로 마지막 부분만 유지한다.
@@ -45,6 +49,7 @@ public partial class MainViewModel : ViewModelBase, IDisposable
 
     private readonly DumpService _dumpService;
     private readonly IFilePickerService _filePickerService;
+    private readonly IClipboardService _clipboardService;
     private readonly ConcurrentQueue<string> _pendingLog = new();
     private readonly StringBuilder _logBuffer = new();
     private readonly DispatcherTimer _logTimer;
@@ -86,6 +91,7 @@ public partial class MainViewModel : ViewModelBase, IDisposable
     private bool _hasOutlineFolder;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsBackendKnown))]
     private UnityBackend _detectedBackend = UnityBackend.Unknown;
 
     [ObservableProperty]
@@ -108,7 +114,19 @@ public partial class MainViewModel : ViewModelBase, IDisposable
     private string _statusMessage = "준비 완료";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsStatusSuccess))]
+    [NotifyPropertyChangedFor(nameof(IsStatusFailure))]
+    private StatusKind _statusKind = StatusKind.Idle;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CopyLogCommand))]
     private string _logOutput = string.Empty;
+
+    /// <summary>판별 배지 색 전환용. 미감지·판별 실패면 false(주황), Mono/IL2CPP면 true(초록).</summary>
+    public bool IsBackendKnown => DetectedBackend != UnityBackend.Unknown;
+
+    public bool IsStatusSuccess => StatusKind == StatusKind.Success;
+    public bool IsStatusFailure => StatusKind == StatusKind.Failure;
 
     public IReadOnlyList<PresetItem> Presets { get; }
 
@@ -138,14 +156,15 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
-    public MainViewModel() : this(new DumpService(), new FilePickerService(GetStorageProvider))
+    public MainViewModel() : this(new DumpService(), new FilePickerService(GetStorageProvider), new ClipboardService(GetClipboard))
     {
     }
 
-    public MainViewModel(DumpService dumpService, IFilePickerService filePickerService)
+    public MainViewModel(DumpService dumpService, IFilePickerService filePickerService, IClipboardService? clipboardService = null)
     {
         _dumpService = dumpService;
         _filePickerService = filePickerService;
+        _clipboardService = clipboardService ?? new ClipboardService(GetClipboard);
 
         _logTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         _logTimer.Tick += (_, _) => FlushLog();
@@ -263,6 +282,24 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         return null;
     }
 
+    private static IClipboard? GetClipboard()
+    {
+        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            return desktop.MainWindow?.Clipboard;
+        }
+        return null;
+    }
+
+    private void SetStatus(string message, StatusKind kind)
+    {
+        StatusMessage = message;
+        StatusKind = kind;
+    }
+
+    private static string FormatElapsed(TimeSpan elapsed) =>
+        elapsed.TotalMinutes >= 1 ? $"{(int)elapsed.TotalMinutes}분 {elapsed.Seconds}초" : $"{elapsed.TotalSeconds:F1}초";
+
     [RelayCommand]
     private async Task SelectInputFolderAsync()
     {
@@ -305,16 +342,17 @@ public partial class MainViewModel : ViewModelBase, IDisposable
     private async Task StartDumpAsync()
     {
         IsBusy = true;
-        StatusMessage = "덤프 작업 진행 중...";
+        SetStatus("덤프 작업 진행 중...", StatusKind.Busy);
         var cts = new CancellationTokenSource();
         Interlocked.Exchange(ref _cts, cts)?.Dispose();
+        var watch = Stopwatch.StartNew();
 
         AppendLog($"[{DateTime.Now:HH:mm:ss}] 덤프 작업을 시작합니다...");
 
         try
         {
-            // 경로를 막 바꿨다면 판별이 끝나야 엔진·입력 폴더가 맞는다.
-            await _detectTask;
+            // 경로를 막 바꿨다면 판별이 끝나야 엔진·입력 폴더가 맞는다. 판별을 기다리는 동안 눌린 중지도 반영한다.
+            await _detectTask.WaitAsync(cts.Token);
 
             var request = new DumpRequest
             {
@@ -330,18 +368,20 @@ public partial class MainViewModel : ViewModelBase, IDisposable
                 Game = _lastPlan?.Game
             };
 
-            var result = await _dumpService.RunDumpAsync(request, AppendLog, _cts.Token);
-            StatusMessage = result.IsSuccess ? "덤프 완료" : "덤프 실패 (로그 확인)";
+            // 필드(_cts)가 아니라 이 작업의 토큰을 쓴다. 창을 닫으면 Dispose가 필드를 비워 NullReferenceException이 났다.
+            var result = await _dumpService.RunDumpAsync(request, AppendLog, cts.Token);
+            SetStatus(result.IsSuccess ? $"덤프 완료 ({FormatElapsed(watch.Elapsed)})" : "덤프 실패 (로그 확인)",
+                result.IsSuccess ? StatusKind.Success : StatusKind.Failure);
             RefreshHasOutlineFolder();
         }
         catch (OperationCanceledException)
         {
-            StatusMessage = "작업 취소됨";
+            SetStatus("작업 취소됨", StatusKind.Idle);
             AppendLog("[알림] 작업이 취소되었습니다.");
         }
         catch (Exception ex)
         {
-            StatusMessage = "덤프 실패";
+            SetStatus("덤프 실패", StatusKind.Failure);
             AppendLog($"[오류 발생] {ex.Message}");
         }
         finally
@@ -360,11 +400,12 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         if (string.IsNullOrWhiteSpace(InputPath))
         {
             AppendLog("[경고] 먼저 게임 폴더나 어셈블리 경로를 지정하세요.");
+            SetStatus("게임 폴더나 어셈블리 경로를 먼저 지정하세요", StatusKind.Failure);
             return;
         }
 
         IsBusy = true;
-        StatusMessage = "ISIL 덤프 진행 중...";
+        SetStatus("ISIL 덤프 진행 중...", StatusKind.Busy);
         var cts = new CancellationTokenSource();
         Interlocked.Exchange(ref _cts, cts)?.Dispose();
 
@@ -372,12 +413,13 @@ public partial class MainViewModel : ViewModelBase, IDisposable
 
         try
         {
-            await _detectTask;
+            await _detectTask.WaitAsync(cts.Token);
             string effectiveGame = _lastPlan?.Game?.Root ?? (Directory.Exists(InputPath) ? InputPath : Path.GetDirectoryName(InputPath) ?? InputPath);
             string isilOut = Path.Combine(effectiveGame, "IsilDump");
 
-            var result = await Core.Isil.IsilDumper.RunDumpAsync(effectiveGame, isilOut, AppendLog, _cts.Token);
-            StatusMessage = result.Success ? "ISIL 덤프 완료" : "ISIL 덤프 실패";
+            var result = await Core.Isil.IsilDumper.RunDumpAsync(effectiveGame, isilOut, AppendLog, cts.Token);
+            SetStatus(result.Success ? $"ISIL 덤프 완료 ({FormatElapsed(result.Elapsed)})" : "ISIL 덤프 실패 (로그 확인)",
+                result.Success ? StatusKind.Success : StatusKind.Failure);
             if (result.Success)
             {
                 AppendLog($"[완료] ISIL 덤프 성공: {result.OutputDirectory} (파일 {result.FileCount:N0}개, {result.Elapsed.TotalSeconds:F1}초)");
@@ -390,12 +432,12 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         }
         catch (OperationCanceledException)
         {
-            StatusMessage = "작업 취소됨";
+            SetStatus("작업 취소됨", StatusKind.Idle);
             AppendLog("[알림] ISIL 덤프 작업이 취소되었습니다.");
         }
         catch (Exception ex)
         {
-            StatusMessage = "ISIL 덤프 실패";
+            SetStatus("ISIL 덤프 실패", StatusKind.Failure);
             AppendLog($"[오류 발생] {ex.Message}");
         }
         finally
@@ -457,13 +499,13 @@ public partial class MainViewModel : ViewModelBase, IDisposable
             AppendLog($"[내보내기 성공] SignatureDumper 프로젝트가 다음 경로에 생성되었습니다:\n  {targetFolder}");
             foreach (var file in SignatureDumperExporter.ExportedFiles) AppendLog($"  - {file}");
 
-            StatusMessage = "SignatureDumper 소스 내보내기 완료";
+            SetStatus("SignatureDumper 소스 내보내기 완료", StatusKind.Success);
             OpenFolderInExplorer(targetFolder);
         }
         catch (Exception ex)
         {
             AppendLog($"[내보내기 실패] {ex.Message}");
-            StatusMessage = "내보내기 실패";
+            SetStatus("내보내기 실패", StatusKind.Failure);
         }
     }
 
@@ -473,17 +515,18 @@ public partial class MainViewModel : ViewModelBase, IDisposable
     private async Task InstallAgentAsync()
     {
         IsBusy = true;
-        StatusMessage = "AI 에이전트 연동 설치 중...";
+        SetStatus("AI 에이전트 연동 설치 중...", StatusKind.Busy);
         try
         {
             // 이 PC에서 감지된 에이전트(Claude Code, Antigravity, Gemini CLI)에 스킬 설치 + MCP 등록
             bool ok = await Task.Run(() => AgentInstaller.InstallAsync(new AgentInstallOptions { UserScope = true, RegisterMcp = true }, AppendLog));
-            StatusMessage = ok ? "AI 에이전트 연동 완료 (에이전트 재시작 필요)" : "AI 에이전트 연동 일부 실패 (로그 확인)";
+            SetStatus(ok ? "AI 에이전트 연동 완료 (에이전트 재시작 필요)" : "AI 에이전트 연동 일부 실패 (로그 확인)",
+                ok ? StatusKind.Success : StatusKind.Failure);
         }
         catch (Exception ex)
         {
             AppendLog($"[에이전트 설치 오류] {ex.Message}");
-            StatusMessage = "AI 에이전트 연동 실패";
+            SetStatus("AI 에이전트 연동 실패", StatusKind.Failure);
         }
         finally
         {
@@ -491,11 +534,36 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
+    // 상태 조회는 PATH·홈 폴더를 훑으므로 UI 스레드 밖에서 돌린다. (네트워크 드라이브가 PATH에 있으면 창이 멈췄다)
     [RelayCommand]
-    private void ShowAgentStatus()
+    private async Task ShowAgentStatusAsync()
     {
-        AgentInstaller.PrintStatus(new AgentInstallOptions(), AppendLog);
-        AppendLog($"MCP 서버 명령: {McpCommandText}");
+        try
+        {
+            await Task.Run(() => AgentInstaller.PrintStatus(new AgentInstallOptions(), AppendLog));
+            AppendLog($"MCP 서버 명령: {McpCommandText}");
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[연동 상태 조회 실패] {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private async Task CopyMcpCommandAsync()
+    {
+        bool ok = await _clipboardService.SetTextAsync(McpCommandText);
+        SetStatus(ok ? "MCP 명령을 클립보드에 복사했습니다" : "클립보드에 복사하지 못했습니다", ok ? StatusKind.Success : StatusKind.Failure);
+    }
+
+    private bool CanCopyLog() => !string.IsNullOrEmpty(LogOutput);
+
+    [RelayCommand(CanExecute = nameof(CanCopyLog))]
+    private async Task CopyLogAsync()
+    {
+        FlushLog();
+        bool ok = await _clipboardService.SetTextAsync(LogOutput);
+        SetStatus(ok ? "로그를 클립보드에 복사했습니다" : "클립보드에 복사하지 못했습니다", ok ? StatusKind.Success : StatusKind.Failure);
     }
 
     private void OpenFolderInExplorer(string path)

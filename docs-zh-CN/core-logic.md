@@ -257,6 +257,8 @@ Il2Cpp 会附上内联、不支持 Transpiler、`TryCast` 等注意事项，Mono
 - **优先使用官方 CLI**：`~/.claude.json` 是 Claude Code 运行时也会写入的大型状态文件，因此不直接修改它，而是通过 `claude mcp add` 注册（若同名已存在则先删后加 → 更新 exe 路径）。
 - 生成 `references/local-install.md`，让已安装的技能知道 exe 路径和替代 CLI 命令。
 - 公共文件夹（`.agents/skills`）只写入一次。
+- **排除非技能文件**：以本地文件夹为来源时，`skills/` 下直接存放的文件（如 README）不当作技能。以前会把这类文件写进用户技能文件夹根目录，并以安装失败结束。
+- **失败处理**：替换配置文件失败时会删除 `*.mst-tmp` 临时文件。无法启动 `claude`/`gemini` CLI（权限不足、可执行文件损坏）时，只把这一步记为失败，而不是让异常中断整个安装。卸载时若某个技能文件夹被锁定，只跳过该文件夹，其余照常清理。
 
 ---
 
@@ -268,6 +270,8 @@ Il2Cpp 会附上内联、不支持 Transpiler、`TryCast` 等注意事项，Mono
 | 输入路径时判别 | 每次按键都在 UI 线程最多扫描 8 层目录 → 大文件夹下窗口卡死 | 300ms 防抖 → 后台运行 → 新输入时取消，扫描上限 4,000 文件夹 |
 | 点击开始转储后 | 若判别仍在进行，引擎可能是旧值 | 等待判别任务完成后再开始 |
 | 预设按钮 | 硬编码在 XAML 中（与代码重复维护） | 从 `PresetService.Presets` 生成，不存在的路径禁用 |
+
+状态栏会同时设置 `StatusKind`（`Idle`、`Busy`、`Success`、`Failure`），用颜色区分结果。转储任务自始至终使用自己创建的令牌，而不是 `_cts` 字段，因此在任务进行中关闭窗口也不会抛出 `NullReferenceException`。等待判别期间按下的 `작업 중지` 也会生效（`WaitAsync`）。`연동 상태` 需要扫描 PATH 和主目录，因此在后台运行。
 
 ---
 
@@ -296,8 +300,10 @@ Il2Cpp 会附上内联、不支持 Transpiler、`TryCast` 等注意事项，Mono
 - **类型查找顺序**：文件名精确匹配 → 命名空间路径（`FormulaBase.StageBattleComponent` → `FormulaBase/StageBattleComponent.txt`） → 嵌套（`Outer.Inner` → `Outer_NestedType_Inner`） → 末尾名称相同的最短文件。
 - **搜索 (`IsilInspector.Search`)**：通过 `Partitioner` + PLINQ `AsOrdered().Take(limit+1)` 在并行的同时固定结果顺序。以前的 `Parallel.ForEach` + `ConcurrentBag` 按先完成线程的顺序截断，导致每次结果不同，“共 N 条”也不是真实总数。现在最多收集 `limit+1` 条并仅提示“还有更多”。
 - **字节预过滤 (`IsilTextMatcher`)**：当搜索词为 ASCII 时，不将文件解码为 UTF-16，而是直接在 UTF-8 字节中用 `IndexOfAny` 跳过首字符（大小写）并用 `Ascii.EqualsIgnoreCase` 比较。仅对命中的文件解码并逐行查看。
-- **失败报告**：`IsilReport.IsError` 将文件夹缺失或类型/方法未找到通过 CLI 退出码 3 和 MCP `isError: true` 通知。`IsilLocator.LooksLikeIsilDirectory` 仅在 `Assembly-CSharp` 文件夹内存在 `.txt` 时才判定为 ISIL（修复把 C# 参考转储文件夹误判为 ISIL 的问题）。
+- **失败报告**：`IsilReport.IsError` 将文件夹缺失或类型/方法未找到通过 CLI 退出码 3 和 MCP `isError: true` 通知。`IsilLocator.LooksLikeIsilDirectory` 优先以 `Assembly-CSharp` 文件夹内存在 `.txt` 判定为 ISIL（修复把 C# 参考转储文件夹误判为 ISIL 的问题）。
 - **Cpp2IL 转储 (`IsilDumper`)**：退出码非 0 即判为失败。以前即便失败，只要残留着上次转储也会报告成功。
+- **防止误认游戏根目录**：为了没有 `Assembly-CSharp` 的转储，仍会辅助检查根目录和子文件夹中的 `.txt`，但在游戏安装根目录（含 `*_Data`、`MelonLoader` 或 `UnityPlayer.dll` 的文件夹）不做辅助判定。以前含 `steam_appid.txt` 的游戏文件夹会被误认为 ISIL 文件夹，返回空结果而不是"请先 `dump-isil`"的提示。
+- **字符数上限**：`read_reference_type`、`inspect_isil_method`、`inspect_closures` 的 `max_chars` 截断使用 `TextCut.Head`，不会把代理对（表情符号等）从中间切开。
 
 ---
 

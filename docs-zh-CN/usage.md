@@ -30,6 +30,13 @@
 - **`[연동 상태]`（集成状态）** — 在日志中输出各智能体的技能与 MCP 注册状态。
 - **MCP 命令** — 手动注册到其他 MCP 客户端时可复制使用的命令。
 
+### 状态显示、快捷键与复制
+- **判别徽标颜色** — `Unity IL2CPP`/`Unity Mono` 为绿色，`未检测到`、`判别失败` 变为橙色，一眼就能看出需要手动选择引擎。
+- **状态栏颜色** — 运行中为蓝色，成功为绿色，失败为偏红的橙色。转储或 ISIL 转储结束时会同时显示耗时（例如 `덤프 완료 (12.3초)`）。即使没有声音提示，也能通过颜色和文字区分结果。
+- **快捷键** — `Ctrl + Enter` 开始转储，`Esc` 停止当前任务。
+- **[복사]**（MCP 命令旁）— 将 MCP 服务器启动命令复制到剪贴板。**[로그 복사]** — 复制全部日志（用于报告问题或粘贴给智能体）。
+- **日志自动滚动** — 只有停在最底部时才跟随新日志。向上滚动阅读时不会被拉回，滚回最底部后恢复跟随。
+
 ---
 
 ## 2. 拖放 / 双击 ([`run_dump.bat`](../run_dump.bat))
@@ -103,6 +110,8 @@ ModdingSupportTool.exe search-isil "InvokeHideBms" --type "SpecialSongManager" -
 - 既不是路径也不是选项的短单词（例如 `serach`）不再交给旧版转储格式处理，而是输出 `알 수 없는 명령`（未知命令）和最接近的命令（`search`），并以退出码 1 结束。
 - `--engine`（CLI）与 `engine`（MCP）只接受 `auto | signature | ilspy`（别名 `signaturedumper`、`ilspycmd`）。未知值会报错，而不是像以前那样悄悄改为 `auto`。
 - `dump-isil` 也可以用 `Ctrl + C` 停止，会先清理 Cpp2IL 子进程，再以退出码 2 结束。
+- 需要值的选项后面紧跟另一个 `--选项` 时，不再把它当作值吞掉。以前在 `search "MoveNext" --include-generated --ref ".\Decompiled\MuseDash"` 中，`--include-generated` 会把 `--ref` 当作值，路径混进搜索词。`--include-generated` 现在是不带值的标志。
+- `agent install` 的范围以 `--scope user|project` 为准；未指定时，`--project [文件夹]`、`--project-scope` 表示项目范围，`--user` 表示用户范围。以前 `--project-scope` 被接受却被忽略，结果安装到了用户全局。同时给出 `--user` 和 `--project` 时以退出码 1 提示。
 
 ### 退出码
 - `0`：成功

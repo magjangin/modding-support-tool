@@ -270,7 +270,7 @@ public sealed partial class ClosureInspector
         if (hits.Count < 2) return hits;
         int wantedArity = 0;
         var tick = Regex.Match(query, @"`(\d+)$");
-        if (tick.Success) wantedArity = int.Parse(tick.Groups[1].Value);
+        if (tick.Success && int.TryParse(tick.Groups[1].Value, out int arity)) wantedArity = arity;
         else
         {
             int open = query.LastIndexOf('<');

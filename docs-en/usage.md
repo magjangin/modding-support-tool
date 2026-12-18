@@ -30,6 +30,13 @@ This guide covers how to use `Modding Support Tool` (GUI, drag and drop, CLI, AI
 - **`[연동 상태]` (Integration status)** — Prints per-agent skill and MCP registration status to the log.
 - **MCP command** — Command to copy when registering manually in another MCP client.
 
+### Status, Shortcuts and Copy
+- **Detection badge color** — `Unity IL2CPP`/`Unity Mono` is green; `Not detected` and `Detection failed` turn amber, so you can see at once when the engine must be picked by hand.
+- **Status line color** — blue while running, green on success, reddish orange on failure. When a dump or ISIL dump ends, the elapsed time is shown too (e.g. `덤프 완료 (12.3초)`). The result can be told apart by color and text without any sound cue.
+- **Shortcuts** — `Ctrl + Enter` starts a dump, `Esc` stops the running job.
+- **[복사]** (next to the MCP command) — copies the MCP server command to the clipboard. **[로그 복사]** — copies the whole log (for bug reports or pasting into an agent).
+- **Log auto-scroll** — follows new output only while you are at the bottom. While you scroll up to read earlier lines it stays put, and it resumes following once you scroll back to the bottom.
+
 ---
 
 ## 2. Drag and Drop / Double Click ([`run_dump.bat`](../run_dump.bat))
@@ -103,6 +110,8 @@ ModdingSupportTool.exe search-isil "InvokeHideBms" --type "SpecialSongManager" -
 - A short word that is neither a path nor an option (e.g. `serach`) is no longer passed to the legacy dump form; the tool prints `알 수 없는 명령` (unknown command) with the closest command (`search`) and exits with code 1.
 - `--engine` (CLI) and `engine` (MCP) accept only `auto | signature | ilspy` (aliases `signaturedumper`, `ilspycmd`). Unknown values are reported as errors instead of silently falling back to `auto`.
 - `dump-isil` can also be stopped with `Ctrl + C`; it cleans up the Cpp2IL child process and exits with code 2.
+- An option that needs a value no longer swallows the next `--option` as its value. Previously, in `search "MoveNext" --include-generated --ref ".\Decompiled\MuseDash"`, `--include-generated` took `--ref` as its value and the path leaked into the query. `--include-generated` is now a flag that takes no value.
+- For `agent install`, `--scope user|project` wins; otherwise `--project [folder]` and `--project-scope` mean project scope and `--user` means user scope. Previously `--project-scope` was accepted but ignored, so the skill was installed globally. Passing both `--user` and `--project` exits with code 1.
 
 ### Exit Codes
 - `0`: Success

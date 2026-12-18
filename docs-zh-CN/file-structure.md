@@ -20,6 +20,7 @@
 | [`docs/`](../docs) | 文档。 |
 | [`ModdingSupportTool/`](../ModdingSupportTool) | C# 应用程序。 |
 | `Publish/`, `Decompiled/` | 发布产物与默认转储输出（已忽略于 Git）。 |
+| [`tests/ModdingSupportTool.SelfTests/`](../tests/ModdingSupportTool.SelfTests) | 无需外部包即可运行的自检（`dotnet run --project tests/ModdingSupportTool.SelfTests`，失败时退出码为 1）。检查 CLI 选项解析、ISIL 文件夹判定、参考资料索引、智能体安装（临时主目录）和 MCP 响应。 |
 
 ---
 
@@ -64,6 +65,7 @@
 - [`BuiltinSignatureDumper.cs`](../ModdingSupportTool/Core/BuiltinSignatureDumper.cs) — 反射签名转储器（应用与独立项目共用源码，兼容 net472）。流式加载、依赖缓存、省略 Il2CppInterop 成员、并行分析与写入。
 - [`SignatureDumperExporter.cs`](../ModdingSupportTool/Core/SignatureDumperExporter.cs) — 从资源中提取上述文件并导出为独立项目。
 - [`RoslynOutliner.cs`](../ModdingSupportTool/Core/RoslynOutliner.cs) — 去掉方法/访问器主体的 AI 大纲生成器（并行）。
+- [`TextCut.cs`](../ModdingSupportTool/Core/TextCut.cs) — 不破坏代理对的字符数截断（`max_chars` 共用）。
 - `Detection/`
   - [`UnityBackend.cs`](../ModdingSupportTool/Core/Detection/UnityBackend.cs) — `Unknown`, `Mono`, `Il2Cpp`
   - [`UnityBackendDetector.cs`](../ModdingSupportTool/Core/Detection/UnityBackendDetector.cs) — 基于文件结构的判别（扫描上限与取消）
@@ -87,6 +89,7 @@
 - [`DumpService.cs`](../ModdingSupportTool/Services/DumpService.cs) — 转储计划（`Plan`）、目标 DLL 确定、运行 SignatureDumper/ilspycmd、生成大纲、写入 `reference.json`、传递已写入内容（`CaptureWrittenSources`）。
 - [`PresetService.cs`](../ModdingSupportTool/Services/PresetService.cs) — 节奏游戏路径预设（GUI 按钮与 `--cli` 默认路径共用同一列表）。
 - [`IFilePickerService.cs`](../ModdingSupportTool/Services/IFilePickerService.cs) / [`FilePickerService.cs`](../ModdingSupportTool/Services/FilePickerService.cs) — Avalonia 文件/文件夹选择抽象。
+- [`ClipboardService.cs`](../ModdingSupportTool/Services/ClipboardService.cs) — 主窗口剪贴板抽象（`IClipboardService`，复制 MCP 命令和日志）。
 
 ### 📂 `Models/`
 - [`DumpEngineType.cs`](../ModdingSupportTool/Models/DumpEngineType.cs) — `SignatureDumper`, `IlSpyCmd`。
@@ -95,6 +98,7 @@
 - [`MainViewModel.cs`](../ModdingSupportTool/ViewModels/MainViewModel.cs) — 防抖后台判别、日志批量刷新、预设项、转储/取消/导出/智能体安装命令。
 - [`MainWindow.axaml`](../ModdingSupportTool/Views/MainWindow.axaml) — 头部/引擎选择、输入/预设、输出/选项、AI 智能体集成、执行控制、日志。
 - [`MainWindow.axaml.cs`](../ModdingSupportTool/Views/MainWindow.axaml.cs) — 有新日志时自动滚动到底部。
+  只有停在最底部时才跟随，向上滚动阅读时保持位置。
 
 ### 📂 `Assets/`
 - `app-icon.ico` / `app-icon.png` — 应用图标。`avalonia-logo.ico` — 用于向后兼容的同一图标。

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    외부 테스트 프레임워크 없이 도는 자가 점검 프로그램.
+    실행: dotnet run (프로젝트 경로 tests/ModdingSupportTool.SelfTests), 실패가 있으면 종료 코드 1
+    게임 파일·Cpp2IL·ilspycmd 없이 확인할 수 있는 순수 로직만 다룬다.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\ModdingSupportTool\ModdingSupportTool.csproj" />
+  </ItemGroup>
+</Project>

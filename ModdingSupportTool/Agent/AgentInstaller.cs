@@ -334,8 +334,17 @@ public static partial class AgentInstaller
             {
                 foreach (var dir in Directory.EnumerateDirectories(root).Where(d => File.Exists(Path.Combine(d, MarkerFileName))).ToList())
                 {
-                    if (!options.DryRun) Directory.Delete(dir, recursive: true);
-                    log($"  스킬 제거: {dir}");
+                    try
+                    {
+                        if (!options.DryRun) Directory.Delete(dir, recursive: true);
+                        log($"  스킬 제거: {dir}");
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // 에이전트가 파일을 열고 있거나 권한이 없으면 이 폴더만 건너뛰고 나머지 정리는 계속한다.
+                        log($"  [실패] 스킬 폴더를 지우지 못했습니다: {dir} ({ex.Message})");
+                        ok = false;
+                    }
                 }
             }
 

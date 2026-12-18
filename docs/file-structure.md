@@ -18,6 +18,7 @@
 | [`docs/`](.) | 문서. |
 | [`ModdingSupportTool/`](../ModdingSupportTool) | C# 애플리케이션. |
 | `Publish/`, `Decompiled/` | 게시 결과, 기본 덤프 출력 (Git 제외). |
+| [`tests/ModdingSupportTool.SelfTests/`](../tests/ModdingSupportTool.SelfTests) | 외부 패키지 없이 도는 자가 점검(`dotnet run --project tests/ModdingSupportTool.SelfTests`, 실패 시 종료 코드 1). CLI 옵션 파싱, ISIL 폴더 판정, 레퍼런스 색인, 에이전트 설치(임시 홈), MCP 응답을 확인한다. |
 
 ---
 
@@ -62,6 +63,7 @@
 - [`BuiltinSignatureDumper.cs`](../ModdingSupportTool/Core/BuiltinSignatureDumper.cs) — 리플렉션 시그니처 덤퍼 (앱·독립 프로젝트 공용 소스, net472 호환). 스트림 로드, 의존성 캐시, Il2CppInterop 멤버 생략, 병렬 분석/쓰기.
 - [`SignatureDumperExporter.cs`](../ModdingSupportTool/Core/SignatureDumperExporter.cs) — 위 파일을 리소스에서 꺼내 독립 프로젝트로 내보냄.
 - [`RoslynOutliner.cs`](../ModdingSupportTool/Core/RoslynOutliner.cs) — 메서드·접근자 본문을 지운 AI 아웃라인 (병렬).
+- [`TextCut.cs`](../ModdingSupportTool/Core/TextCut.cs) — 서로게이트 쌍을 깨지 않는 글자 수 자르기 (`max_chars` 공용).
 - `Detection/`
   - [`UnityBackend.cs`](../ModdingSupportTool/Core/Detection/UnityBackend.cs) — `Unknown`, `Mono`, `Il2Cpp`
   - [`UnityBackendDetector.cs`](../ModdingSupportTool/Core/Detection/UnityBackendDetector.cs) — 파일 구조 기반 판별 (탐색 상한·취소)
@@ -85,6 +87,7 @@
 - [`DumpService.cs`](../ModdingSupportTool/Services/DumpService.cs) — 덤프 계획(`Plan`), 대상 DLL 결정, SignatureDumper/ilspycmd 실행, 아웃라인, `reference.json` 기록, 덤프한 내용 전달(`CaptureWrittenSources`).
 - [`PresetService.cs`](../ModdingSupportTool/Services/PresetService.cs) — 리듬게임 경로 프리셋 (GUI 버튼과 `--cli` 기본 경로가 같은 목록을 씀).
 - [`IFilePickerService.cs`](../ModdingSupportTool/Services/IFilePickerService.cs) / [`FilePickerService.cs`](../ModdingSupportTool/Services/FilePickerService.cs) — Avalonia 파일/폴더 선택 추상화.
+- [`ClipboardService.cs`](../ModdingSupportTool/Services/ClipboardService.cs) — 메인 창 클립보드 추상화 (`IClipboardService`, MCP 명령·로그 복사).
 
 ### 📂 `Models/`
 - [`DumpEngineType.cs`](../ModdingSupportTool/Models/DumpEngineType.cs) — `SignatureDumper`, `IlSpyCmd`.
@@ -93,6 +96,7 @@
 - [`MainViewModel.cs`](../ModdingSupportTool/ViewModels/MainViewModel.cs) — 디바운스·백그라운드 판별, 로그 묶음 갱신, 프리셋 항목, 덤프·취소·내보내기·에이전트 설치 명령.
 - [`MainWindow.axaml`](../ModdingSupportTool/Views/MainWindow.axaml) — 헤더/엔진 선택, 입력·프리셋, 출력·옵션, AI 에이전트 연동, 실행 제어, 로그.
 - [`MainWindow.axaml.cs`](../ModdingSupportTool/Views/MainWindow.axaml.cs) — 새 로그가 오면 맨 아래로 스크롤.
+  맨 아래를 보고 있을 때만 따라가고, 위로 올려 읽는 중에는 스크롤을 유지한다.
 
 ### 📂 `Assets/`
 - `app-icon.ico` / `app-icon.png` — 앱 아이콘. `avalonia-logo.ico` — 하위 호환용 동일 아이콘.
