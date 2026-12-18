@@ -1,3 +1,5 @@
+[한국어](../agent/README.md) · [English](../agent-en/README.md) · [日本語](../agent-ja/README.md) · [简体中文](../agent-zh-CN/README.md)
+
 # Modding Support Tool — AI 에이전트 플러그인
 
 Unity(Mono/Il2Cpp) 게임에 **MelonLoader로 주입할 모드 DLL을 만들 때**, 에이전트가 게임 코드의 실제 타입·메서드

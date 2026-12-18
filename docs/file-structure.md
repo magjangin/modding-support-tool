@@ -1,3 +1,5 @@
+[한국어](../docs/file-structure.md) · [English](../docs-en/file-structure.md) · [日本語](../docs-ja/file-structure.md) · [简体中文](../docs-zh-CN/file-structure.md)
+
 # 폴더별 파일 구조 (Directory & File Architecture)
 
 프로젝트의 폴더와 파일을 역할별로 정리했습니다. 동작 원리는 [core-logic.md](core-logic.md), 다이어그램은 [architecture.md](architecture.md)를 보세요.

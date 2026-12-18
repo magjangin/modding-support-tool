@@ -1,3 +1,5 @@
+[한국어](../docs/code-snippets.md) · [English](../docs-en/code-snippets.md) · [日本語](../docs-ja/code-snippets.md) · [简体中文](../docs-zh-CN/code-snippets.md)
+
 # 코드 스니펫 (Code Snippets)
 
 Modding Support Tool을 쓰거나 고칠 때 바로 참고할 수 있는 코드 조각 모음입니다. 동작 원리는 [core-logic.md](core-logic.md)에 있습니다.

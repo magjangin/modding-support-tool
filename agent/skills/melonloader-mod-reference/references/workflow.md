@@ -1,3 +1,5 @@
+[한국어](../../../../agent/skills/melonloader-mod-reference/references/workflow.md) · [English](../../../../agent-en/skills/melonloader-mod-reference/references/workflow.md) · [日本語](../../../../agent-ja/skills/melonloader-mod-reference/references/workflow.md) · [简体中文](../../../../agent-zh-CN/skills/melonloader-mod-reference/references/workflow.md)
+
 # 워크플로 상세 (MCP / CLI)
 
 모든 명령은 MCP 도구와 CLI가 같은 구현을 쓴다. CLI는 `ModdingSupportTool.exe <명령>` 형식이며

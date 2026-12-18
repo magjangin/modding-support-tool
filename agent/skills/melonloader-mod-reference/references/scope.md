@@ -1,3 +1,5 @@
+[한국어](../../../../agent/skills/melonloader-mod-reference/references/scope.md) · [English](../../../../agent-en/skills/melonloader-mod-reference/references/scope.md) · [日本語](../../../../agent-ja/skills/melonloader-mod-reference/references/scope.md) · [简体中文](../../../../agent-zh-CN/skills/melonloader-mod-reference/references/scope.md)
+
 # 이 도구의 범위
 
 Modding Support Tool은 **Unity 게임에 MelonLoader로 주입할 모드 DLL을 만들 때, 에이전트가 참고할 C# 레퍼런스를 만드는 도구**다.

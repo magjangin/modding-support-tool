@@ -1,3 +1,5 @@
+[한국어](../docs/core-logic.md) · [English](../docs-en/core-logic.md) · [日本語](../docs-ja/core-logic.md) · [简体中文](../docs-zh-CN/core-logic.md)
+
 # 핵심 로직 (Core Logic)
 
 이 문서는 Modding Support Tool이 **어떻게** 동작하는지, 각 단계의 규칙과 그렇게 만든 이유를 설명합니다.

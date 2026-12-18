@@ -8,6 +8,8 @@ description: >-
   for modding. Unreal Engine 게임(UE4SS)이나 네이티브 바이너리 리버싱에는 쓰지 않는다.
 ---
 
+[한국어](../../../agent/skills/melonloader-mod-reference/SKILL.md) · [English](../../../agent-en/skills/melonloader-mod-reference/SKILL.md) · [日本語](../../../agent-ja/skills/melonloader-mod-reference/SKILL.md) · [简体中文](../../../agent-zh-CN/skills/melonloader-mod-reference/SKILL.md)
+
 # MelonLoader 모드 레퍼런스 워크플로
 
 Modding Support Tool은 **MelonLoader에 주입할 모드 DLL을 만들 때 참고할 C# 레퍼런스**를 만든다.

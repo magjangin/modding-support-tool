@@ -1,3 +1,5 @@
+[한국어](../../../../agent/skills/melonloader-mod-reference/references/il2cpp-interop.md) · [English](../../../../agent-en/skills/melonloader-mod-reference/references/il2cpp-interop.md) · [日本語](../../../../agent-ja/skills/melonloader-mod-reference/references/il2cpp-interop.md) · [简体中文](../../../../agent-zh-CN/skills/melonloader-mod-reference/references/il2cpp-interop.md)
+
 # Il2Cpp 게임 모딩 메모 (MelonLoader 0.6+ / Il2CppInterop)
 
 Il2Cpp 게임은 C# 코드가 네이티브(`GameAssembly.dll`)로 컴파일되어 있다. MelonLoader는 첫 실행 때

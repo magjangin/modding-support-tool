@@ -1,3 +1,5 @@
+[한국어](../docs/usage.md) · [English](../docs-en/usage.md) · [日本語](../docs-ja/usage.md) · [简体中文](../docs-zh-CN/usage.md)
+
 # 사용법 가이드 (Usage Guide)
 
 `Modding Support Tool`을 쓰는 방법(GUI, 드래그 앤 드롭, CLI, AI 에이전트 연동, 독립 프로젝트 내보내기)을 안내합니다.

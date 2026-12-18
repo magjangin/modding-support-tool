@@ -1,0 +1,21 @@
+{
+  "name": "modding-support-tool",
+  "version": "1.2.0",
+  "description": "C# reference workflow for MelonLoader mod (DLL) authoring: dump Unity Mono/Il2Cpp game assemblies, search types and methods, and generate Harmony patches and mod projects from real signatures. Use UE4SS for Unreal Engine.",
+  "author": {
+    "name": "magjangin",
+    "url": "https://github.com/magjangin"
+  },
+  "homepage": "https://github.com/magjangin/modding-support-tool",
+  "repository": "https://github.com/magjangin/modding-support-tool",
+  "keywords": [
+    "melonloader",
+    "unity",
+    "il2cpp",
+    "mono",
+    "harmony",
+    "game-modding",
+    "mcp",
+    "agent-skills"
+  ]
+}

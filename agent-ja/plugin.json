@@ -1,0 +1,11 @@
+{
+  "name": "modding-support-tool",
+  "displayName": "Modding Support Tool (MelonLoader)",
+  "version": "1.2.0",
+  "description": "Unity Mono/Il2Cpp ゲームに MelonLoader で注入する MOD DLL を作る際に使う C# リファレンスワークフローです。ゲームアセンブリをダンプ・検索し、実シグネチャで Harmony パッチと MOD プロジェクトを作成します。Unreal Engine ゲームは UE4SS を使用してください。",
+  "suggestedPrompts": [
+    "この Unity ゲームが Mono か Il2Cpp か確認して MelonLoader リファレンスをダンプして",
+    "リファレンスからスコアを加算するメソッドを探して Harmony Postfix パッチを作って",
+    "このゲーム用の MelonLoader MOD プロジェクトを作ってビルドして"
+  ]
+}
