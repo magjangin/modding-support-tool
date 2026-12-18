@@ -1,0 +1,11 @@
+{
+  "name": "modding-support-tool",
+  "displayName": "Modding Support Tool (MelonLoader)",
+  "version": "1.2.0",
+  "description": "用于为 Unity Mono/Il2Cpp 游戏制作通过 MelonLoader 注入的模组 DLL 时的 C# 参考资料工作流。转储并搜索游戏程序集，使用真实签名生成 Harmony 补丁和模组项目。Unreal Engine 游戏请使用 UE4SS。",
+  "suggestedPrompts": [
+    "确认这个 Unity 游戏是 Mono 还是 Il2Cpp，并转储 MelonLoader 参考资料",
+    "在参考资料中查找加分方法，并生成 Harmony Postfix 补丁",
+    "为这个游戏创建并构建 MelonLoader 模组项目"
+  ]
+}

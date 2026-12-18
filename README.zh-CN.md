@@ -1,6 +1,6 @@
 [한국어](README.md) · [English](README.en.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
 
-> 本文是韩文 README 的翻译。链接的文档均为韩文。
+> 本文是韩文 README 的翻译。
 
 # Modding Support Tool (Assembly C# Dumper)
 
@@ -72,7 +72,7 @@ MCP 服务器（`ModdingSupportTool.exe mcp`）提供的工具：
 | `inspect_isil_method` | 查询特定类型的方法逻辑（ISIL 字节码分支/赋值）和虚拟字段偏移 |
 | `search_isil` | 在整个 ISIL 转储文件中高速搜索字符串（基于 Span 的无分配扫描） |
 
-本仓库本身同时也是 **Claude Code 插件市场**和 **Antigravity 插件**（[`agent/`](agent/README.md)）。
+本仓库本身同时也是 **Claude Code 插件市场**和 **Antigravity 插件**（[`agent-zh-CN/`](agent-zh-CN/README.md)）。
 
 ```text
 /plugin marketplace add magjangin/modding-support-tool      (Claude Code)
@@ -150,11 +150,11 @@ modding-support-tool/
 
 ## 📚 文档
 
-- 🧠 [**核心逻辑（`docs/core-logic.md`）**](docs/core-logic.md) — 判别、转储、大纲、索引、补丁生成、MCP、安装器的工作原理和性能数据
-- 🧾 [**代码片段（`docs/code-snippets.md`）**](docs/code-snippets.md) — CLI/MCP 使用示例、输出示例、生成的代码、内部实现的核心代码
-- 📐 [架构（`docs/architecture.md`）](docs/architecture.md) — 结构图和流水线图
-- 🎮 [使用方法（`docs/usage.md`）](docs/usage.md) — GUI、CLI、拖放、智能体集成
-- 📁 [文件结构（`docs/file-structure.md`）](docs/file-structure.md) — 各文件夹和文件的作用
+- 🧠 [**核心逻辑（`docs-zh-CN/core-logic.md`）**](docs-zh-CN/core-logic.md) — 判别、转储、大纲、索引、补丁生成、MCP、安装器的工作原理和性能数据
+- 🧾 [**代码片段（`docs-zh-CN/code-snippets.md`）**](docs-zh-CN/code-snippets.md) — CLI/MCP 使用示例、输出示例、生成的代码、内部实现的核心代码
+- 📐 [架构（`docs-zh-CN/architecture.md`）](docs-zh-CN/architecture.md) — 结构图和流水线图
+- 🎮 [使用方法（`docs-zh-CN/usage.md`）](docs-zh-CN/usage.md) — GUI、CLI、拖放、智能体集成
+- 📁 [文件结构（`docs-zh-CN/file-structure.md`）](docs-zh-CN/file-structure.md) — 各文件夹和文件的作用
 
 ---
 

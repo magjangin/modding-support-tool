@@ -1,3 +1,5 @@
+[한국어](../../../../agent/skills/melonloader-mod-reference/references/harmony-patterns.md) · [English](../../../../agent-en/skills/melonloader-mod-reference/references/harmony-patterns.md) · [日本語](../../../../agent-ja/skills/melonloader-mod-reference/references/harmony-patterns.md) · [简体中文](../../../../agent-zh-CN/skills/melonloader-mod-reference/references/harmony-patterns.md)
+
 # Harmony 패치 패턴 (MelonLoader = HarmonyX)
 
 MelonLoader는 HarmonyX(`MelonLoader/net6|net35/0Harmony.dll`)를 쓰고, 모드 어셈블리 안의 `[HarmonyPatch]` 클래스를

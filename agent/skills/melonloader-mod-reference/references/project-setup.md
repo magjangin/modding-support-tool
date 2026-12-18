@@ -1,3 +1,5 @@
+[한국어](../../../../agent/skills/melonloader-mod-reference/references/project-setup.md) · [English](../../../../agent-en/skills/melonloader-mod-reference/references/project-setup.md) · [日本語](../../../../agent-ja/skills/melonloader-mod-reference/references/project-setup.md) · [简体中文](../../../../agent-zh-CN/skills/melonloader-mod-reference/references/project-setup.md)
+
 # MelonLoader 모드 프로젝트
 
 `generate_melon_mod_project`(CLI `template`)는 게임 폴더를 보고 아래 형태의 `<모드>.csproj`와 `Core.cs`를 만든다.

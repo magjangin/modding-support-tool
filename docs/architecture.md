@@ -1,3 +1,5 @@
+[한국어](../docs/architecture.md) · [English](../docs-en/architecture.md) · [日本語](../docs-ja/architecture.md) · [简体中文](../docs-zh-CN/architecture.md)
+
 # 아키텍처 및 동작 파이프라인 (Architecture & Pipeline)
 
 이 문서는 `Modding Support Tool`의 구조와 파이프라인을 다이어그램으로 설명합니다. 각 단계의 세부 규칙은 [core-logic.md](core-logic.md)에 있습니다.

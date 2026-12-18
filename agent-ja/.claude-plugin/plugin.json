@@ -1,0 +1,21 @@
+{
+  "name": "modding-support-tool",
+  "version": "1.2.0",
+  "description": "MelonLoader MOD (DLL) 作成用 C# リファレンスワークフロー: Unity Mono/Il2Cpp ゲームアセンブリのダンプ、型・メソッド検索、実シグネチャに基づく Harmony パッチと MOD プロジェクト生成。Unreal Engine は UE4SS を使用してください。",
+  "author": {
+    "name": "magjangin",
+    "url": "https://github.com/magjangin"
+  },
+  "homepage": "https://github.com/magjangin/modding-support-tool",
+  "repository": "https://github.com/magjangin/modding-support-tool",
+  "keywords": [
+    "melonloader",
+    "unity",
+    "il2cpp",
+    "mono",
+    "harmony",
+    "game-modding",
+    "mcp",
+    "agent-skills"
+  ]
+}

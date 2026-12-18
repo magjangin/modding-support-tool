@@ -1,6 +1,6 @@
 [한국어](README.md) · [English](README.en.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
 
-> この文書は韓国語 README の翻訳です。リンク先のドキュメントは韓国語で書かれています。
+> この文書は韓国語 README の翻訳です。
 
 # Modding Support Tool (Assembly C# Dumper)
 
@@ -72,7 +72,7 @@ MCP サーバー（`ModdingSupportTool.exe mcp`）が提供するツール：
 | `inspect_isil_method` | 特定の型のメソッドロジック（ISIL バイトコードの分岐/代入）とダミーフィールドのオフセットを参照 |
 | `search_isil` | ISIL ダンプファイル全体から高速に文字列を検索（Span ベースの非アロケーション探索） |
 
-このリポジトリは、そのまま **Claude Code プラグインマーケットプレイス** であり、**Antigravity プラグイン** でもあります（[`agent/`](agent/README.md)）。
+このリポジトリは、そのまま **Claude Code プラグインマーケットプレイス** であり、**Antigravity プラグイン** でもあります（[`agent-ja/`](agent-ja/README.md)）。
 
 ```text
 /plugin marketplace add magjangin/modding-support-tool      (Claude Code)
@@ -150,11 +150,11 @@ modding-support-tool/
 
 ## 📚 ドキュメント
 
-- 🧠 [**コアロジック（`docs/core-logic.md`）**](docs/core-logic.md) — 判別・ダンプ・アウトライン・インデックス・パッチ生成・MCP・インストーラーの動作原理と性能値
-- 🧾 [**コードスニペット（`docs/code-snippets.md`）**](docs/code-snippets.md) — CLI/MCP の使用例、出力例、生成コード、内部実装の要となるコード
-- 📐 [アーキテクチャ（`docs/architecture.md`）](docs/architecture.md) — 構成図とパイプラインの図
-- 🎮 [使い方（`docs/usage.md`）](docs/usage.md) — GUI、CLI、ドラッグ＆ドロップ、エージェント連携
-- 📁 [ファイル構成（`docs/file-structure.md`）](docs/file-structure.md) — フォルダ・ファイルごとの役割
+- 🧠 [**コアロジック（`docs-ja/core-logic.md`）**](docs-ja/core-logic.md) — 判別・ダンプ・アウトライン・インデックス・パッチ生成・MCP・インストーラーの動作原理と性能値
+- 🧾 [**コードスニペット（`docs-ja/code-snippets.md`）**](docs-ja/code-snippets.md) — CLI/MCP の使用例、出力例、生成コード、内部実装の要となるコード
+- 📐 [アーキテクチャ（`docs-ja/architecture.md`）](docs-ja/architecture.md) — 構成図とパイプラインの図
+- 🎮 [使い方（`docs-ja/usage.md`）](docs-ja/usage.md) — GUI、CLI、ドラッグ＆ドロップ、エージェント連携
+- 📁 [ファイル構成（`docs-ja/file-structure.md`）](docs-ja/file-structure.md) — フォルダ・ファイルごとの役割
 
 ---
 

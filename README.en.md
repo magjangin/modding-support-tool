@@ -1,6 +1,6 @@
 [한국어](README.md) · [English](README.en.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
 
-> This is a translation of the Korean README. Linked documents are written in Korean.
+> This is a translation of the Korean README.
 
 # Modding Support Tool (Assembly C# Dumper)
 
@@ -72,7 +72,7 @@ Tools provided by the MCP server (`ModdingSupportTool.exe mcp`):
 | `inspect_isil_method` | Looks up the method logic of a given type (ISIL bytecode branches/assignments) and dummy field offsets |
 | `search_isil` | Fast string search across the entire ISIL dump (Span-based, allocation-free scanning) |
 
-This repository is, as is, also a **Claude Code plugin marketplace** and an **Antigravity plugin** ([`agent/`](agent/README.md)).
+This repository is, as is, also a **Claude Code plugin marketplace** and an **Antigravity plugin** ([`agent-en/`](agent-en/README.md)).
 
 ```text
 /plugin marketplace add magjangin/modding-support-tool      (Claude Code)
@@ -150,11 +150,11 @@ modding-support-tool/
 
 ## 📚 Documentation
 
-- 🧠 [**Core logic (`docs/core-logic.md`)**](docs/core-logic.md) — How detection, dumping, outlining, indexing, patch generation, MCP and the installer work, with performance figures
-- 🧾 [**Code snippets (`docs/code-snippets.md`)**](docs/code-snippets.md) — CLI/MCP usage examples, sample output, generated code, and the key code of the internal implementation
-- 📐 [Architecture (`docs/architecture.md`)](docs/architecture.md) — Structure and pipeline diagrams
-- 🎮 [Usage (`docs/usage.md`)](docs/usage.md) — GUI, CLI, drag and drop, agent integration
-- 📁 [File structure (`docs/file-structure.md`)](docs/file-structure.md) — The role of each folder and file
+- 🧠 [**Core logic (`docs-en/core-logic.md`)**](docs-en/core-logic.md) — How detection, dumping, outlining, indexing, patch generation, MCP and the installer work, with performance figures
+- 🧾 [**Code snippets (`docs-en/code-snippets.md`)**](docs-en/code-snippets.md) — CLI/MCP usage examples, sample output, generated code, and the key code of the internal implementation
+- 📐 [Architecture (`docs-en/architecture.md`)](docs-en/architecture.md) — Structure and pipeline diagrams
+- 🎮 [Usage (`docs-en/usage.md`)](docs-en/usage.md) — GUI, CLI, drag and drop, agent integration
+- 📁 [File structure (`docs-en/file-structure.md`)](docs-en/file-structure.md) — The role of each folder and file
 
 ---
 
