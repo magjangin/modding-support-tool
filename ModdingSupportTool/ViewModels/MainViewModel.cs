@@ -549,6 +549,30 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
+    /// <summary>
+    /// 창에 끌어다 놓은 폴더·파일을 입력 경로로 쓴다. 작업 중에는 바꾸지 않는다(진행 중인 덤프의 입력이 화면과 달라지지 않게).
+    /// 경로가 바뀌면 OnInputPathChanged가 판별을 다시 돌린다.
+    /// </summary>
+    public bool AcceptDroppedPath(string? path)
+    {
+        if (IsBusy)
+        {
+            SetStatus("작업 중에는 입력 경로를 바꿀 수 없습니다", StatusKind.Failure);
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(path) || (!Directory.Exists(path) && !File.Exists(path)))
+        {
+            SetStatus("이 PC의 폴더나 DLL 파일만 끌어다 놓을 수 있습니다", StatusKind.Failure);
+            return false;
+        }
+
+        InputPath = path;
+        AppendLog($"[입력 경로] 끌어다 놓은 경로로 바꿨습니다: {path}");
+        SetStatus($"입력 경로: {Path.GetFileName(path.TrimEnd('\\', '/'))}", StatusKind.Idle);
+        return true;
+    }
+
     [RelayCommand]
     private async Task CopyMcpCommandAsync()
     {

@@ -20,7 +20,7 @@
 | [`docs/`](../docs) | 文档。 |
 | [`ModdingSupportTool/`](../ModdingSupportTool) | C# 应用程序。 |
 | `Publish/`, `Decompiled/` | 发布产物与默认转储输出（已忽略于 Git）。 |
-| [`tests/ModdingSupportTool.SelfTests/`](../tests/ModdingSupportTool.SelfTests) | 无需外部包即可运行的自检（`dotnet run --project tests/ModdingSupportTool.SelfTests`，失败时退出码为 1）。检查 CLI 选项解析、ISIL 文件夹判定、参考资料索引、智能体安装（临时主目录）和 MCP 响应。 |
+| [`tests/ModdingSupportTool.SelfTests/`](../tests/ModdingSupportTool.SelfTests) | 无需外部包即可运行的自检（`dotnet run --project tests/ModdingSupportTool.SelfTests`，失败时退出码为 1）。检查 CLI 选项解析、ISIL 文件夹判定、参考资料索引、智能体安装（临时主目录）MCP 响应与批处理检查、`reference.json` 写入以及转储目标名称检查。 |
 
 ---
 
@@ -99,6 +99,7 @@
 - [`MainWindow.axaml`](../ModdingSupportTool/Views/MainWindow.axaml) — 头部/引擎选择、输入/预设、输出/选项、AI 智能体集成、执行控制、日志。
 - [`MainWindow.axaml.cs`](../ModdingSupportTool/Views/MainWindow.axaml.cs) — 有新日志时自动滚动到底部。
   只有停在最底部时才跟随，向上滚动阅读时保持位置。
+  把拖到窗口上的文件夹或 DLL 交给 `MainViewModel.AcceptDroppedPath` 作为输入路径。
 
 ### 📂 `Assets/`
 - `app-icon.ico` / `app-icon.png` — 应用图标。`avalonia-logo.ico` — 用于向后兼容的同一图标。

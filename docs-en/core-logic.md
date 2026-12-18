@@ -64,6 +64,9 @@ Determines "what, with which engine, and from which folder" to dump from a singl
 
 When searching for `*_Data` from a game root, scanning stops at depth 8 and **up to 4,000 folders** (so passing a drive root will not hang). Accepts a `CancellationToken` so new GUI input cancels the previous scan.
 
+- **Target name check**: `TargetAssemblyNames` (GUI target box, CLI `--targets`, MCP `targets`) accepts only file names inside the input folder. Entries with a path such as `..\Other.dll` or `C:\x.dll` are skipped, and a name listed twice is dumped once (previously the same module folder was cleared and rewritten).
+- **Output folder creation failure**: if the output folder cannot be created (read-only drive, invalid characters), the dump logs `[오류] 출력 폴더를 만들 수 없습니다` and returns a failed result instead of throwing.
+
 ---
 
 ## 2. Built-in SignatureDumper (`Core/BuiltinSignatureDumper.cs`)
@@ -150,6 +153,9 @@ Manifest written to the root of the dump output folder. Whenever a module is dum
 
 Agents (MCP/CLI) use this file to know the reference type without guessing, and its modification timestamp acts as the cache invalidation key.
 
+- **Safe writes**: `reference.json` is written to `reference.json.tmp` and then swapped in, so an interrupted write never leaves a half-written file.
+- **Unreadable file kept**: if the existing `reference.json` is corrupt, it is saved as `reference.json.bak` before being replaced. A hand-edited file with `"modules": null` is read as an empty list.
+
 ---
 
 ## 5. Reference Index (`Core/Reference/ReferenceIndex.cs`)
@@ -205,6 +211,8 @@ Generates HarmonyX patch classes from real declarations in the reference. Becaus
 Includes the original file's `using` directives and type namespace so generated code resolves cleanly when pasted.
 Adds Il2Cpp notes (inlining, no Transpiler, `TryCast`) or Mono `___field` injection guidance as appropriate.
 
+- **Empty member name**: the member name is trimmed first; an empty name is reported as such. Previously the similar-member hint listed every member of the type.
+
 ---
 
 ## 7. MelonLoader Mod Template (`MelonModTemplate`)
@@ -240,6 +248,10 @@ Implemented as line-delimited JSON-RPC 2.0 (stdio) with no external SDK.
 - **Progress stops at completion**: once a tool has answered, no further `notifications/progress` is sent for that request. When several output callbacks fire at once, only one notification is sent per 300 ms window.
 - **Synchronized logging**: requests run in parallel, so the stderr log writer is wrapped with `TextWriter.Synchronized`.
 - **Tool annotations and schemas**: besides `readOnlyHint`, `destructiveHint` (true only for the dump, ISIL dump and the template tool that can `overwrite`) and `idempotentHint` are explicit, and input schemas carry `default`, `minimum` and `maximum`.
+
+- **Batch validation**: an empty batch (`[]`) and each non-object item in a batch get a `-32600 Invalid Request` reply, as JSON-RPC 2.0 requires. Previously they were dropped silently and the client kept waiting.
+- **Duplicate ids**: when requests share an id, the one that finishes first no longer removes the other's cancellation entry, so `notifications/cancelled` keeps working.
+- **Progress message**: the 200-character cut uses `TextCut.Head` so it never splits a surrogate pair.
 
 ---
 
