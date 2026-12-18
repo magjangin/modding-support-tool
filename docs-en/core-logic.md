@@ -236,7 +236,10 @@ Implemented as line-delimited JSON-RPC 2.0 (stdio) with no external SDK.
 - **Cancellation**: Cancels the matching call's `CancellationTokenSource` via `notifications/cancelled` `requestId`.
 - **Progress**: Sends dump logs via `notifications/progress` when `_meta.progressToken` is provided (throttled to 300ms intervals).
 - **stdout protection**: Does not attach a console in MCP mode and redirects `Console.Out` to stderr so non-protocol output never corrupts stdio.
-- Tool execution errors return `isError: true` rather than JSON-RPC errors; unknown tools or missing required arguments return `-32602`.
+- **Error split**: tool execution errors and **input validation errors (missing required arguments, unknown `engine` values, etc.)** are returned as `isError: true` results instead of JSON-RPC errors (as recommended by MCP 2025-11-25, so the model can read the message, fix the arguments and retry). Only an unknown tool name or a non-string `name` is a `-32602` protocol error. A non-string `protocolVersion` negotiates the latest version.
+- **Progress stops at completion**: once a tool has answered, no further `notifications/progress` is sent for that request. When several output callbacks fire at once, only one notification is sent per 300 ms window.
+- **Synchronized logging**: requests run in parallel, so the stderr log writer is wrapped with `TextWriter.Synchronized`.
+- **Tool annotations and schemas**: besides `readOnlyHint`, `destructiveHint` (true only for the dump, ISIL dump and the template tool that can `overwrite`) and `idempotentHint` are explicit, and input schemas carry `default`, `minimum` and `maximum`.
 
 ---
 

@@ -59,6 +59,31 @@ public class DumpService
     public static DumpEngineType EngineFor(UnityBackend backend) =>
         backend == UnityBackend.Mono ? DumpEngineType.IlSpyCmd : DumpEngineType.SignatureDumper;
 
+    /// <summary>
+    /// CLI(--engine)와 MCP(engine)가 같은 규칙으로 엔진 이름을 읽는다. 비었거나 auto면 null(백엔드에 맞춤).
+    /// 모르는 이름은 조용히 auto로 바꾸지 않고 false를 돌려준다. (오타로 의도와 다른 엔진이 돌던 문제 방지)
+    /// </summary>
+    public static bool TryParseEngine(string? text, out DumpEngineType? engine)
+    {
+        switch ((text ?? "auto").Trim().ToLowerInvariant())
+        {
+            case "" or "auto":
+                engine = null;
+                return true;
+            case "signature" or "signaturedumper" or "sig":
+                engine = DumpEngineType.SignatureDumper;
+                return true;
+            case "ilspy" or "ilspycmd":
+                engine = DumpEngineType.IlSpyCmd;
+                return true;
+            default:
+                engine = null;
+                return false;
+        }
+    }
+
+    public const string EngineChoices = "auto | signature | ilspy";
+
     public static string EngineDisplayName(DumpEngineType engine) =>
         engine == DumpEngineType.SignatureDumper ? "SignatureDumper (앱 내장)" : "ilspycmd (Mono)";
 
@@ -348,6 +373,9 @@ public class DumpService
             FileName = fileName,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            // ilspycmd는 .NET 도구라 UTF-8로 쓴다. 시스템 코드 페이지(CP949)로 읽으면 한글 경로·식별자가 깨진다.
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
             UseShellExecute = false,
             CreateNoWindow = true
         };

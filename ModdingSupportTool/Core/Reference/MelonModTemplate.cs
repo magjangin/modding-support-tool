@@ -155,17 +155,25 @@ public static class MelonModTemplate
 
     public static IReadOnlyList<string> WriteTo(MelonTemplate template, string directory, bool overwrite)
     {
-        Directory.CreateDirectory(directory);
-        var written = new List<string>();
-        var utf8 = new UTF8Encoding(false);
+        var files = new[] { (template.ProjectFileName, template.ProjectXml), (template.CoreFileName, template.CoreSource) }
+            .Select(f => (Path: Path.Combine(directory, f.Item1), Content: f.Item2))
+            .ToList();
 
-        foreach (var (fileName, content) in new[] { (template.ProjectFileName, template.ProjectXml), (template.CoreFileName, template.CoreSource) })
+        // 하나라도 이미 있으면 아무것도 쓰기 전에 멈춘다. (예전에는 .csproj만 새로 쓰고 Core.cs에서 실패해 반쯤 만든 프로젝트가 남았다)
+        if (!overwrite)
         {
-            string path = Path.Combine(directory, fileName);
-            if (File.Exists(path) && !overwrite)
+            var existing = files.Where(f => File.Exists(f.Path)).Select(f => f.Path).ToList();
+            if (existing.Count > 0)
             {
-                throw new IOException($"이미 파일이 있습니다(덮어쓰려면 overwrite): {path}");
+                throw new IOException("이미 파일이 있어 아무것도 쓰지 않았습니다(덮어쓰려면 overwrite):\n" + string.Join("\n", existing.Select(p => "  " + p)));
             }
+        }
+
+        Directory.CreateDirectory(directory);
+        var utf8 = new UTF8Encoding(false);
+        var written = new List<string>();
+        foreach (var (path, content) in files)
+        {
             File.WriteAllText(path, content, utf8);
             written.Add(path);
         }
