@@ -99,6 +99,11 @@ ModdingSupportTool.exe search-isil "InvokeHideBms" --type "SpecialSongManager" -
 - `search-isil` は大文字・小文字を区別しない単純文字列検索（正規表現ではない）です。結果はゲームコード（Assembly-CSharp）優先、ファイル・行順で**常に同一**になり、`--type` がなければ `UnityEngine*`・`mscorlib` はスキップします。既定は 30 件、`--limit` で最大 500 件。
 - `--isil` を省略すると、同一プロセス（MCP）の最後の `dump-isil` 結果 → リファレンス（`reference.json`）のゲームルートの順に探します。
 
+### コマンドの打ち間違いとオプション値の検査
+- パスでもオプションでもない短い単語（例: `serach`）は旧ダンプ形式に渡さず、`알 수 없는 명령`（不明なコマンド）と最も近いコマンド（`search`）を表示して終了コード 1 で終わります。
+- `--engine`（CLI）・`engine`（MCP）は `auto | signature | ilspy`（別名 `signaturedumper`、`ilspycmd`）のみ受け付けます。不明な値は以前のように黙って `auto` にせず、エラーとして知らせます。
+- `dump-isil` も `Ctrl + C` で止められ、Cpp2IL の子プロセスまで片付けてから終了コード 2 で終わります。
+
 ### 終了コード
 - `0`: 成功
 - `1`: 入力／引数エラー（パスなし、既定パスなし、不明なオプション値）

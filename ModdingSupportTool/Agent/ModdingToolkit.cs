@@ -116,12 +116,10 @@ public sealed partial class ModdingToolkit
         if (string.IsNullOrWhiteSpace(args.GamePath)) return ToolResult.Fail("game_path가 비어 있습니다.");
         if (!File.Exists(args.GamePath) && !Directory.Exists(args.GamePath)) return ToolResult.Fail($"경로가 없습니다: {args.GamePath}");
 
-        DumpEngineType? forced = (args.Engine ?? "auto").ToLowerInvariant() switch
+        if (!DumpService.TryParseEngine(args.Engine, out var forced))
         {
-            "signature" or "signaturedumper" => DumpEngineType.SignatureDumper,
-            "ilspy" or "ilspycmd" => DumpEngineType.IlSpyCmd,
-            _ => null
-        };
+            return ToolResult.Fail($"알 수 없는 engine: {args.Engine} ({DumpService.EngineChoices})");
+        }
 
         var plan = DumpService.Plan(args.GamePath, forced, ct);
         if (plan.Detection.Backend == UnityBackend.Unknown && forced == null)
@@ -261,7 +259,7 @@ public sealed partial class ModdingToolkit
             // 하위에 게임별 레퍼런스가 있으면 목록이라도 보여준다.
             string root = AppPaths.DefaultOutputDirectory;
             var games = Directory.Exists(root) ? ListReferenceFolders(root) : new List<string>();
-            return games.Count > 0 && referenceDirectory == null
+            return games.Count > 0 && string.IsNullOrWhiteSpace(referenceDirectory)
                 ? new ToolResult("게임별 레퍼런스 목록 (reference_dir로 지정):\n" + string.Join("\n", games.Select(g => $"  {g}  ({ReferenceManifest.Load(g)?.Backend})")))
                 : error!;
         }

@@ -43,7 +43,8 @@ public sealed class McpServer : IDisposable
     {
         _input = input;
         _output = output;
-        _log = log;
+        // 요청을 스레드 풀에서 병렬로 처리하므로, 여러 처리기가 동시에 로그를 써도 줄이 섞이거나 StreamWriter 내부 버퍼가 깨지지 않게 동기화한다.
+        _log = TextWriter.Synchronized(log);
         _toolkit = toolkit;
         _tools = McpTools.Create(toolkit);
     }
@@ -164,7 +165,11 @@ public sealed class McpServer : IDisposable
                     break;
                 case "notifications/cancelled":
                     string? requestId = parameters["requestId"]?.ToJsonString();
-                    if (requestId != null && _inflight.TryGetValue(requestId, out var cts)) cts.Cancel();
+                    if (requestId != null && _inflight.TryGetValue(requestId, out var cts))
+                    {
+                        // 요청이 막 끝나 CTS가 정리된 직후라면 취소할 대상이 없다.
+                        try { cts.Cancel(); } catch (ObjectDisposedException) { }
+                    }
                     return;
                 default:
                     if (method.StartsWith("notifications/", StringComparison.Ordinal) || isNotification) return;
@@ -187,7 +192,8 @@ public sealed class McpServer : IDisposable
 
     private static JsonObject Initialize(JsonObject parameters)
     {
-        string? requested = parameters["protocolVersion"]?.GetValue<string>();
+        // 문자열이 아닌 protocolVersion은 "모르는 버전"으로 보고 최신 버전으로 협상한다. (예전에는 InvalidOperationException → -32603)
+        string? requested = TryGetString(parameters["protocolVersion"]);
         string version = requested != null && SupportedProtocolVersions.Contains(requested) ? requested : SupportedProtocolVersions[0];
 
         return new JsonObject
@@ -206,8 +212,10 @@ public sealed class McpServer : IDisposable
 
     private async Task<JsonObject> CallToolAsync(JsonObject parameters, JsonNode? id, CancellationToken ct)
     {
-        string? name = parameters["name"]?.GetValue<string>();
-        var tool = _tools.FirstOrDefault(t => t.Name == name) ?? throw new McpException(-32602, $"Unknown tool: {name}");
+        if (parameters["name"] is null) throw new McpException(-32602, "Invalid params: tools/call에 name이 없습니다.");
+        string name = TryGetString(parameters["name"]) ?? throw new McpException(-32602, "Invalid params: tools/call의 name은 문자열이어야 합니다.");
+        var tool = _tools.FirstOrDefault(t => t.Name == name)
+                   ?? throw new McpException(-32602, $"Unknown tool: {name} (사용 가능: {string.Join(", ", _tools.Select(t => t.Name))})");
         var arguments = parameters["arguments"] as JsonObject ?? new JsonObject();
         JsonNode? progressToken = parameters["_meta"]?["progressToken"]?.DeepClone();
 
@@ -218,7 +226,8 @@ public sealed class McpServer : IDisposable
         var watch = Stopwatch.StartNew();
         try
         {
-            var context = new McpCallContext(cts.Token, progressToken != null ? CreateProgressReporter(progressToken) : null);
+            var progress = progressToken != null ? new ProgressReporter(this, progressToken) : null;
+            var context = new McpCallContext(cts.Token, progress != null ? progress.Report : null);
             ToolResult result;
             try
             {
@@ -228,13 +237,20 @@ public sealed class McpServer : IDisposable
             {
                 result = ToolResult.Fail("작업이 취소되었습니다.");
             }
-            catch (McpException)
+            catch (McpException ex) when (ex.Code == -32602)
             {
-                throw;
+                // 필수 인자 누락 같은 입력 검증 오류는 프로토콜 오류가 아니라 도구 실행 오류(isError)로 돌려준다.
+                // (MCP 2025-11-25: 모델이 메시지를 보고 인자를 고쳐 다시 호출할 수 있게)
+                result = ToolResult.Fail($"{tool.Name}: {ex.Message}");
             }
             catch (Exception ex)
             {
                 result = ToolResult.Fail($"{tool.Name} 실행 중 오류: {ex.Message}");
+            }
+            finally
+            {
+                // 응답을 보낸 뒤에는 그 요청의 progress 알림을 더 보내지 않는다. (MCP: 완료 후 progress 금지)
+                progress?.Complete();
             }
 
             _log.WriteLine($"[mcp] {tool.Name} {(result.IsError ? "실패" : "완료")} ({watch.ElapsedMilliseconds}ms)");
@@ -250,31 +266,49 @@ public sealed class McpServer : IDisposable
         }
     }
 
-    // 긴 덤프 동안 클라이언트에 진행 상황을 보낸다. (초당 몇 번으로 제한)
-    private Action<string> CreateProgressReporter(JsonNode progressToken)
+    // 긴 덤프 동안 클라이언트에 진행 상황을 보낸다. (초당 몇 번으로 제한, 도구가 끝난 뒤에는 보내지 않음)
+    private sealed class ProgressReporter
     {
-        int count = 0;
-        long lastSent = 0;
-        return line =>
-        {
-            int n = Interlocked.Increment(ref count);
-            long now = Environment.TickCount64;
-            if (now - Interlocked.Read(ref lastSent) < 300) return;
-            Interlocked.Exchange(ref lastSent, now);
+        private readonly McpServer _server;
+        private readonly JsonNode _token;
+        private int _count;
+        private long _lastSent = long.MinValue / 2;
+        private volatile bool _completed;
 
-            _ = SendAsync(new JsonObject
+        public ProgressReporter(McpServer server, JsonNode token)
+        {
+            _server = server;
+            _token = token;
+        }
+
+        public void Complete() => _completed = true;
+
+        public void Report(string line)
+        {
+            if (_completed) return;
+            int n = Interlocked.Increment(ref _count);
+            long now = Environment.TickCount64;
+            long last = Interlocked.Read(ref _lastSent);
+            if (now - last < 300) return;
+            // 여러 스레드(stdout/stderr 콜백)가 동시에 들어와도 한 번만 보낸다.
+            if (Interlocked.CompareExchange(ref _lastSent, now, last) != last) return;
+
+            _ = _server.TrySendAsync(new JsonObject
             {
                 ["jsonrpc"] = "2.0",
                 ["method"] = "notifications/progress",
                 ["params"] = new JsonObject
                 {
-                    ["progressToken"] = progressToken.DeepClone(),
+                    ["progressToken"] = _token.DeepClone(),
                     ["progress"] = n,
                     ["message"] = line.Length > 200 ? line[..200] : line
                 }
             });
-        };
+        }
     }
+
+    private static string? TryGetString(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 
     private static JsonObject ErrorResponse(JsonNode? id, int code, string message) => new()
     {
@@ -282,6 +316,19 @@ public sealed class McpServer : IDisposable
         ["id"] = id,
         ["error"] = new JsonObject { ["code"] = code, ["message"] = message }
     };
+
+    // 알림처럼 결과를 기다리지 않는 전송용. 종료 중(Dispose 이후)이나 파이프가 닫힌 뒤의 예외를 삼켜 관찰되지 않은 작업 예외를 막는다.
+    private async Task TrySendAsync(JsonObject message)
+    {
+        try
+        {
+            await SendAsync(message);
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or IOException)
+        {
+            // 클라이언트가 이미 떠났다.
+        }
+    }
 
     private async Task SendAsync(JsonObject message)
     {

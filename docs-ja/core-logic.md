@@ -236,7 +236,10 @@ Il2Cpp ならインライン化・Transpiler 不可・`TryCast` などの注意�
 - **キャンセル**: `notifications/cancelled` の `requestId` で該当呼び出しの `CancellationTokenSource` をキャンセル
 - **進捗通知**: `_meta.progressToken` があればダンプログを `notifications/progress` で送信（300ms 間隔制限）
 - **stdout 保護**: MCP モードではコンソールを接続せず、`Console.Out` を stderr へ切り替えてプロトコル以外の出力が混ざらないようにします
-- ツール実行エラーは JSON-RPC エラーではなく `isError: true` の結果として、不明なツール・必須引数不足は `-32602` で返します
+- **エラーの区別**: ツール実行エラーと **入力検証エラー（必須引数不足、不明な `engine` 値など）** は JSON-RPC エラーではなく `isError: true` の結果として返します（MCP 2025-11-25 の推奨。モデルがメッセージを読んで引数を直して再呼び出しできる）。不明なツール名と文字列でない `name` だけが `-32602` のプロトコルエラーです。文字列でない `protocolVersion` は最新バージョンで交渉します
+- **進捗の終了**: ツールが応答を返した後は、そのリクエストの `notifications/progress` を送りません。複数の出力コールバックが同時に来ても 300ms ごとに一度だけ送ります
+- **ログの同期**: リクエストを並列処理するため、stderr のログライターを `TextWriter.Synchronized` で包みます
+- **ツール注釈・スキーマ**: `readOnlyHint` に加えて `destructiveHint`（ダンプ・ISIL ダンプ・`overwrite` できるテンプレートのみ true）と `idempotentHint` を明示し、入力スキーマに `default`・`minimum`・`maximum` を載せます
 
 ---
 

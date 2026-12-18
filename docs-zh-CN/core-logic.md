@@ -236,7 +236,10 @@ Il2Cpp 会附上内联、不支持 Transpiler、`TryCast` 等注意事项，Mono
 - **取消**：根据 `notifications/cancelled` 的 `requestId` 取消对应调用的 `CancellationTokenSource`
 - **进度通知**：若带有 `_meta.progressToken`，则通过 `notifications/progress` 发送转储日志（300ms 节流）
 - **保护 stdout**：MCP 模式下不附加控制台，并将 `Console.Out` 重定向到 stderr，防止非协议输出混入
-- 工具执行错误返回 `isError: true` 结果而非 JSON-RPC 错误；未知工具或缺少必填参数返回 `-32602`
+- **错误区分**：工具执行错误与**输入校验错误（缺少必填参数、未知 `engine` 值等）**都以 `isError: true` 结果返回，而非 JSON-RPC 错误（MCP 2025-11-25 的建议，便于模型读取信息、修正参数后重试）。只有未知工具名或非字符串 `name` 才是 `-32602` 协议错误。非字符串的 `protocolVersion` 按最新版本协商
+- **进度随完成结束**：工具返回响应后，不再为该请求发送 `notifications/progress`。多个输出回调同时触发时，每 300ms 窗口只发送一次
+- **日志同步**：请求并行处理，因此 stderr 日志写入器用 `TextWriter.Synchronized` 包装
+- **工具注解与模式**：除 `readOnlyHint` 外，显式给出 `destructiveHint`（仅转储、ISIL 转储和可 `overwrite` 的模板工具为 true）与 `idempotentHint`，输入模式中带有 `default`、`minimum`、`maximum`
 
 ---
 

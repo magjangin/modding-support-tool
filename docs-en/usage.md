@@ -99,6 +99,11 @@ ModdingSupportTool.exe search-isil "InvokeHideBms" --type "SpecialSongManager" -
 - `search-isil` performs a case-insensitive literal substring search (not regex). Results are **deterministic**: game code (`Assembly-CSharp`) first, ordered by file and line; without `--type`, `UnityEngine*` and `mscorlib` are skipped. Default limit is 30, up to 500 via `--limit`.
 - If `--isil` is omitted, it searches in order: the last `dump-isil` output in the same process (MCP) → the game root in `reference.json`.
 
+### Command typos and option values
+- A short word that is neither a path nor an option (e.g. `serach`) is no longer passed to the legacy dump form; the tool prints `알 수 없는 명령` (unknown command) with the closest command (`search`) and exits with code 1.
+- `--engine` (CLI) and `engine` (MCP) accept only `auto | signature | ilspy` (aliases `signaturedumper`, `ilspycmd`). Unknown values are reported as errors instead of silently falling back to `auto`.
+- `dump-isil` can also be stopped with `Ctrl + C`; it cleans up the Cpp2IL child process and exits with code 2.
+
 ### Exit Codes
 - `0`: Success
 - `1`: Input/argument error (missing path, missing default path, unknown option value)
