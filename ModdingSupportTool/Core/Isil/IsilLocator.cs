@@ -62,8 +62,15 @@ public static class IsilLocator
         {
             foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
             {
-                string candidate = Path.Combine(dir.Trim(), "Cpp2IL.exe");
-                if (File.Exists(candidate)) return Path.GetFullPath(candidate);
+                try
+                {
+                    string candidate = Path.Combine(dir.Trim().Trim('"'), "Cpp2IL.exe");
+                    if (File.Exists(candidate)) return Path.GetFullPath(candidate);
+                }
+                catch (ArgumentException)
+                {
+                    // PATH에 잘못된 문자가 든 항목은 건너뛴다.
+                }
             }
         }
 
