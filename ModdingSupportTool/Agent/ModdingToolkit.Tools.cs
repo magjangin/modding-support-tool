@@ -105,8 +105,9 @@ public sealed partial class ModdingToolkit
             {
                 foreach (var file in MelonModTemplate.WriteTo(template, outputDirectory, overwrite)) sb.AppendLine($"작성: {file}");
             }
-            catch (IOException ex)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
+                // 이미 있는 파일, 쓰기 권한 없음, 잘못된 경로 문자 등은 도구 실패로 알려 준다.
                 return ToolResult.Fail(ex.Message);
             }
         }

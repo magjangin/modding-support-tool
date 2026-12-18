@@ -56,6 +56,9 @@ public static class IsilDumper
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            // Cpp2IL은 .NET 앱이라 UTF-8로 쓴다. 기본(시스템 코드 페이지)으로 읽으면 한글 게임 경로가 깨진다.
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
             CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(cpp2ilExe) ?? effectiveGameRoot
         };

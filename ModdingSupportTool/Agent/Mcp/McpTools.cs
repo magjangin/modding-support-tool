@@ -10,7 +10,9 @@ namespace ModdingSupportTool.Agent.Mcp;
 
 public sealed record McpCallContext(CancellationToken CancellationToken, Action<string>? Progress);
 
-public sealed record McpProperty(string Name, string Type, string Description, bool Required = false, string[]? Enum = null);
+/// <summary>도구 입력 스키마의 속성 하나. Default·Minimum·Maximum은 JSON Schema에 그대로 실려 클라이언트(모델)가 값의 범위를 미리 알 수 있게 한다.</summary>
+public sealed record McpProperty(string Name, string Type, string Description, bool Required = false, string[]? Enum = null,
+    object? Default = null, int? Minimum = null, int? Maximum = null);
 
 public sealed class McpTool
 {
@@ -19,6 +21,8 @@ public sealed class McpTool
     public required string Description { get; init; }
     public required IReadOnlyList<McpProperty> Properties { get; init; }
     public bool ReadOnly { get; init; }
+    /// <summary>파일을 덮어쓰거나 이전 출력 폴더를 지울 수 있으면 true (ReadOnly가 아닐 때만 의미 있음)</summary>
+    public bool Destructive { get; init; }
     public required Func<McpArguments, McpCallContext, Task<ToolResult>> Handler { get; init; }
 
     public JsonObject ToJson()
@@ -28,6 +32,18 @@ public sealed class McpTool
         {
             var schema = new JsonObject { ["type"] = p.Type, ["description"] = p.Description };
             if (p.Enum != null) schema["enum"] = new JsonArray(p.Enum.Select(e => (JsonNode)e).ToArray());
+            if (p.Default != null)
+            {
+                schema["default"] = p.Default switch
+                {
+                    bool b => JsonValue.Create(b),
+                    int i => JsonValue.Create(i),
+                    string text => JsonValue.Create(text),
+                    _ => throw new InvalidOperationException($"지원하지 않는 기본값 형식: {p.Name}={p.Default}")
+                };
+            }
+            if (p.Minimum != null) schema["minimum"] = p.Minimum.Value;
+            if (p.Maximum != null) schema["maximum"] = p.Maximum.Value;
             properties[p.Name] = schema;
         }
 
@@ -46,6 +62,10 @@ public sealed class McpTool
             {
                 ["title"] = Title,
                 ["readOnlyHint"] = ReadOnly,
+                // MCP 기본값은 destructiveHint=true라, 읽기 전용이 아닌 도구도 실제로 덮어쓰는지 명시한다.
+                ["destructiveHint"] = !ReadOnly && Destructive,
+                // 같은 인자로 다시 불러도 결과(파일·응답)가 같다. 클라이언트가 재시도 여부를 판단할 때 쓴다.
+                ["idempotentHint"] = true,
                 ["openWorldHint"] = false
             }
         };
@@ -88,7 +108,7 @@ public sealed class McpArguments
         if (node == null) return fallback;
         return node.GetValueKind() switch
         {
-            JsonValueKind.Number => node.GetValue<double>() is var d ? (int)d : fallback,
+            JsonValueKind.Number => node.GetValue<double>() is var d && !double.IsNaN(d) ? (int)Math.Clamp(d, int.MinValue, int.MaxValue) : fallback,
             JsonValueKind.String => int.TryParse(node.GetValue<string>(), out var i) ? i : fallback,
             _ => fallback
         };
@@ -115,6 +135,7 @@ internal static class McpTools
         {
             Name = "dump_game_reference",
             Title = "게임 레퍼런스 덤프",
+            Destructive = true, // 같은 출력 폴더의 이전 모듈 덤프를 지우고 다시 쓴다
             Description = "게임 어셈블리(Assembly-CSharp 등)를 C# 레퍼런스로 덤프합니다. Il2Cpp는 MelonLoader가 만든 Il2CppAssemblies에서 시그니처 스켈레톤을, " +
                           "Mono는 ilspycmd로 전체 소스 + 본문을 뺀 AI 아웃라인을 만듭니다. 출력 폴더와 색인 요약을 돌려주며 이후 도구의 기본 레퍼런스가 됩니다.",
             Properties = new[]
@@ -122,9 +143,9 @@ internal static class McpTools
                 new McpProperty("game_path", "string", "게임 설치 폴더 또는 어셈블리 폴더/DLL", Required: true),
                 new McpProperty("output_dir", "string", "출력 폴더. 생략하면 Decompiled/<게임이름>"),
                 new McpProperty("targets", "string", "쉼표로 구분한 대상 DLL (기본: Assembly-CSharp.dll, Assembly-CSharp-firstpass.dll)"),
-                new McpProperty("engine", "string", "auto(백엔드에 맞춤) | signature(내장 시그니처 덤퍼) | ilspy(ilspycmd 전체 디컴파일)", Enum: new[] { "auto", "signature", "ilspy" }),
-                new McpProperty("include_interop_members", "boolean", "Il2CppInterop 내부 포인터 멤버(NativeFieldInfoPtr_ 등)도 포함 (기본 false, 모드 작성엔 불필요)"),
-                new McpProperty("outline", "boolean", "Mono(ilspy) 덤프 시 AI 아웃라인도 생성 (기본 true)")
+                new McpProperty("engine", "string", "auto(백엔드에 맞춤) | signature(내장 시그니처 덤퍼) | ilspy(ilspycmd 전체 디컴파일)", Enum: new[] { "auto", "signature", "ilspy" }, Default: "auto"),
+                new McpProperty("include_interop_members", "boolean", "Il2CppInterop 내부 포인터 멤버(NativeFieldInfoPtr_ 등)도 포함 (기본 false, 모드 작성엔 불필요)", Default: false),
+                new McpProperty("outline", "boolean", "Mono(ilspy) 덤프 시 AI 아웃라인도 생성 (기본 true)", Default: true)
             },
             Handler = (a, ctx) => toolkit.DumpAsync(new DumpArguments
             {
@@ -156,10 +177,10 @@ internal static class McpTools
             Properties = new[]
             {
                 new McpProperty("query", "string", "찾을 이름 (예: PlayerController, TakeDamage, AccountCanvas.OnBtnLoginClick, *Score*)", Required: true),
-                new McpProperty("kind", "string", "결과 종류 필터", Enum: new[] { "all", "type", "member", "method", "property", "field" }),
+                new McpProperty("kind", "string", "결과 종류 필터 (member = 메서드·프로퍼티·필드 전부)", Enum: new[] { "all", "type", "member", "method", "property", "field" }, Default: "all"),
                 new McpProperty("namespace", "string", "이 네임스페이스로 시작하는 타입만"),
-                new McpProperty("limit", "integer", "최대 결과 수 (기본 30, 최대 200)"),
-                new McpProperty("include_generated", "boolean", "컴파일러 생성 람다·클로저·상태 머신도 결과에 포함 (기본 false, 1차 깔끔한 탐색 우선)"),
+                new McpProperty("limit", "integer", "최대 결과 수 (기본 30, 최대 200)", Default: 30, Minimum: 1, Maximum: 200),
+                new McpProperty("include_generated", "boolean", "컴파일러 생성 람다·클로저·상태 머신도 결과에 포함 (기본 false, 1차 깔끔한 탐색 우선)", Default: false),
                 new McpProperty("reference_dir", "string", RefDirDescription)
             },
             Handler = (a, _) => Task.FromResult(toolkit.Search(a.Required("query"), a.String("reference_dir"), a.String("kind"), a.String("namespace"), a.Int("limit", 30), a.Bool("include_generated", false)))
@@ -175,8 +196,8 @@ internal static class McpTools
             {
                 new McpProperty("type", "string", "타입 이름 (단순 이름, Outer.Inner, 또는 네임스페이스 포함 전체 이름)", Required: true),
                 new McpProperty("member", "string", "메서드/프로퍼티/필드 이름 (생성자는 .ctor)"),
-                new McpProperty("include_bodies", "boolean", "타입 전체를 메서드 본문까지 읽기 (Mono 전체 소스가 있을 때만, 기본 false)"),
-                new McpProperty("max_chars", "integer", "최대 글자 수 (기본 40000)"),
+                new McpProperty("include_bodies", "boolean", "타입 전체를 메서드 본문까지 읽기 (Mono 전체 소스가 있을 때만, 기본 false)", Default: false),
+                new McpProperty("max_chars", "integer", "최대 글자 수 (기본 40000)", Default: 40000, Minimum: 1),
                 new McpProperty("reference_dir", "string", RefDirDescription)
             },
             Handler = (a, _) => Task.FromResult(toolkit.ReadType(a.Required("type"), a.String("reference_dir"), a.String("member"), a.Bool("include_bodies", false), a.Int("max_chars", 40000)))
@@ -193,7 +214,7 @@ internal static class McpTools
             {
                 new McpProperty("type", "string", "대상 타입 이름 (람다/클로저는 소유 타입 또는 중첩 클로저 타입 이름)", Required: true),
                 new McpProperty("method", "string", "대상 메서드/프로퍼티/람다 이름 (생성자는 .ctor, 코루틴은 MoveNext)", Required: true),
-                new McpProperty("patch", "string", "만들 패치 종류", Enum: new[] { "both", "prefix", "postfix" }),
+                new McpProperty("patch", "string", "만들 패치 종류", Enum: new[] { "both", "prefix", "postfix" }, Default: "both"),
                 new McpProperty("dummy_path", "string", "람다/클로저 패치 생성 시 게임 폴더(Mono Managed / Il2Cpp cpp2il_out) 또는 DummyDll 폴더. 생략하면 레퍼런스의 게임 루트"),
                 new McpProperty("reference_dir", "string", RefDirDescription)
             },
@@ -214,7 +235,7 @@ internal static class McpTools
                 new McpProperty("method", "string", "원래 메서드 이름. 주면 그 메서드에서 생긴 것만 (생략하면 타입 전체)"),
                 new McpProperty("dummy_path", "string", "게임 폴더(Il2Cpp cpp2il_out 또는 Mono Managed 자동 탐색) 또는 DummyDll/Managed 폴더. 생략하면 레퍼런스의 게임 루트"),
                 new McpProperty("assembly", "string", "타입이 있는 어셈블리 (기본: Assembly-CSharp 우선, 없으면 전체)"),
-                new McpProperty("max_chars", "integer", "최대 글자 수 (기본 40000)"),
+                new McpProperty("max_chars", "integer", "최대 글자 수 (기본 40000)", Default: 40000, Minimum: 1),
                 new McpProperty("reference_dir", "string", RefDirDescription + " Interop 이름 확인에 씁니다.")
             },
             Handler = (a, ctx) => Task.FromResult(toolkit.Closures(a.Required("type"), a.String("method"), a.String("dummy_path"), a.String("reference_dir"),
@@ -224,6 +245,7 @@ internal static class McpTools
         {
             Name = "generate_melon_mod_project",
             Title = "MelonLoader 모드 프로젝트 생성",
+            Destructive = true, // overwrite=true면 기존 .csproj/Core.cs를 덮어쓴다
             Description = "게임 폴더를 보고 실제 MelonLoader/게임 어셈블리 경로를 참조하는 모드 프로젝트(.csproj + Core.cs, MelonInfo/MelonGame 포함)를 만듭니다. " +
                           "output_dir를 주면 파일로 쓰고, 생략하면 내용을 돌려줍니다. Il2Cpp는 net6.0, Mono는 MelonLoader 폴더에 맞춰 net472/net35.",
             Properties = new[]
@@ -232,7 +254,7 @@ internal static class McpTools
                 new McpProperty("mod_name", "string", "모드 이름 (어셈블리/네임스페이스 이름으로도 사용)", Required: true),
                 new McpProperty("author", "string", "MelonInfo 작성자"),
                 new McpProperty("output_dir", "string", "파일을 쓸 폴더 (생략하면 내용만 반환)"),
-                new McpProperty("overwrite", "boolean", "이미 있는 파일 덮어쓰기 (기본 false)")
+                new McpProperty("overwrite", "boolean", "이미 있는 파일 덮어쓰기 (기본 false). false면 파일이 하나라도 있으면 아무것도 쓰지 않고 실패합니다.", Default: false)
             },
             Handler = (a, _) => Task.FromResult(toolkit.ModTemplate(a.Required("game_path"), a.Required("mod_name"), a.String("author"), a.String("output_dir"), a.Bool("overwrite", false)))
         },
@@ -240,6 +262,7 @@ internal static class McpTools
         {
             Name = "dump_game_isil",
             Title = "Cpp2IL ISIL 본문 덤프",
+            Destructive = true, // 출력 폴더의 기존 ISIL 파일을 Cpp2IL이 덮어쓴다
             Description = "게임의 Cpp2IL(MelonLoader Il2Cpp 종속성)을 실행하여 게임 전체 어셈블리의 메서드 본문(ISIL 및 디스어셈블리)을 텍스트 파일들로 덤프합니다. " +
                           "메서드 내부 로직(분기, 계산, 필드 대입)을 파악할 때 사용하세요. (약 30초 소요, IsilDump 폴더 생성)",
             Properties = new[]
@@ -263,7 +286,7 @@ internal static class McpTools
                 new McpProperty("method", "string", "메서드 이름 (생략 시 타입 내 정의된 메서드 목록 요약)"),
                 new McpProperty("isil_path", "string", "ISIL 덤프 폴더 또는 게임 경로 (생략 시 마지막 ISIL 덤프 → 레퍼런스의 게임 루트 순으로 탐색)"),
                 new McpProperty("dummy_path", "string", "더미 DLL(cpp2il_out) 폴더 또는 게임 경로 (필드 오프셋 조회용)"),
-                new McpProperty("max_chars", "integer", "최대 글자 수 (기본 40000)")
+                new McpProperty("max_chars", "integer", "최대 글자 수 (기본 40000)", Default: 40000, Minimum: 1)
             },
             Handler = (a, _) => Task.FromResult(toolkit.InspectIsil(a.Required("type"), a.String("method"), a.String("isil_path"), a.String("dummy_path"), a.Int("max_chars", 40000)))
         },
@@ -280,7 +303,7 @@ internal static class McpTools
                 new McpProperty("query", "string", "검색할 문자열/패턴 (예: InvokeHideBms, m_RecordChangedValue, 0x182EF7BD4)", Required: true),
                 new McpProperty("type_filter", "string", "검색할 타입/클래스 필터 (예: SpecialSongManager)"),
                 new McpProperty("isil_path", "string", "ISIL 덤프 폴더 또는 게임 경로 (생략 시 마지막 ISIL 덤프 → 레퍼런스의 게임 루트 순으로 탐색)"),
-                new McpProperty("limit", "integer", "최대 검색 결과 수 (기본 30, 최대 500)")
+                new McpProperty("limit", "integer", "최대 검색 결과 수 (기본 30, 최대 500)", Default: 30, Minimum: 1, Maximum: 500)
             },
             Handler = (a, ctx) => Task.FromResult(toolkit.SearchIsil(a.Required("query"), a.String("isil_path"), a.String("type_filter"), a.Int("limit", 30), ctx.CancellationToken))
         }

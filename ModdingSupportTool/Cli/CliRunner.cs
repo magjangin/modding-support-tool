@@ -28,7 +28,18 @@ public static class CliRunner
         // 예전 사용법 호환: --outline/-outline <소스> [출력], 그 밖의 플래그나 경로로 시작하면 덤프
         if (first is "--outline" or "-outline") return await RunOutlineAsync(CliArgs.Parse(args.Skip(1)));
         if (first is "--help" or "-h" or "help") { PrintUsage(); return Ok; }
-        if (!IsCommand(first)) return await RunDumpAsync(CliArgs.Parse(args), legacy: true);
+        if (!IsCommand(first))
+        {
+            // 경로도 옵션도 아닌 단어(예: "serach")는 예전 덤프 형식으로 넘기지 않고 오타로 알려 준다.
+            if (LooksLikeMistypedCommand(first))
+            {
+                string? suggestion = SuggestCommand(first);
+                Console.Error.WriteLine($"[오류] 알 수 없는 명령: {first}" + (suggestion != null ? $" — '{suggestion}'을(를) 찾으셨나요?" : ""));
+                Console.Error.WriteLine("명령 목록은 'ModdingSupportTool.exe help'로 볼 수 있습니다.");
+                return BadInput;
+            }
+            return await RunDumpAsync(CliArgs.Parse(args), legacy: true);
+        }
 
         var rest = CliArgs.Parse(args.Skip(1));
         if (rest.Has("help")) { PrintUsage(); return Ok; }
@@ -74,6 +85,41 @@ public static class CliRunner
         }
     }
 
+    // 예전 덤프 형식은 첫 인자로 경로(또는 옵션)를 받는다. 존재하지 않고 경로 구분자·드라이브 문자도 없는 짧은 단어는 명령 오타로 본다.
+    private static bool LooksLikeMistypedCommand(string arg) =>
+        arg.Length is > 0 and <= 20 &&
+        !arg.StartsWith('-') &&
+        arg.IndexOfAny(new[] { '/', '\\', ':', '.' }) < 0 &&
+        !File.Exists(arg) && !Directory.Exists(arg);
+
+    private static string? SuggestCommand(string arg)
+    {
+        string lower = arg.ToLowerInvariant();
+        var best = Commands
+            .Select(c => (Command: c, Distance: EditDistance(lower, c)))
+            .OrderBy(x => x.Distance)
+            .First();
+        return best.Distance <= Math.Max(1, best.Command.Length / 3) ? best.Command : null;
+    }
+
+    private static int EditDistance(string a, string b)
+    {
+        var prev = new int[b.Length + 1];
+        var cur = new int[b.Length + 1];
+        for (int j = 0; j <= b.Length; j++) prev[j] = j;
+        for (int i = 1; i <= a.Length; i++)
+        {
+            cur[0] = i;
+            for (int j = 1; j <= b.Length; j++)
+            {
+                int cost = a[i - 1] == b[j - 1] ? 0 : 1;
+                cur[j] = Math.Min(Math.Min(cur[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+            }
+            (prev, cur) = (cur, prev);
+        }
+        return prev[b.Length];
+    }
+
     private static int Print(ToolResult result)
     {
         if (result.IsError) Console.Error.WriteLine(result.Text);
@@ -117,12 +163,11 @@ public static class CliRunner
             return BadInput;
         }
 
-        DumpEngineType? forced = (a.Get("engine") ?? "auto").ToLowerInvariant() switch
+        if (!DumpService.TryParseEngine(a.Get("engine"), out var forced))
         {
-            "signature" => DumpEngineType.SignatureDumper,
-            "ilspy" => DumpEngineType.IlSpyCmd,
-            _ => null
-        };
+            Console.Error.WriteLine($"[오류] 알 수 없는 --engine 값: {a.Get("engine")} ({DumpService.EngineChoices})");
+            return BadInput;
+        }
 
         Console.WriteLine($"[입력 경로] {inputPath}");
         Console.WriteLine($"[출력 폴더] {outputPath}");
@@ -277,8 +322,26 @@ public static class CliRunner
         }
 
         string? outDir = args.Positional(1) ?? args.Get("out", "output");
-        var result = await toolkit.DumpIsilAsync(game, outDir, Console.WriteLine);
-        return Print(result);
+
+        // Cpp2IL은 큰 게임에서 오래 걸리므로 Ctrl+C로 자식 프로세스까지 정리하며 멈출 수 있게 한다.
+        using var cts = new CancellationTokenSource();
+        ConsoleCancelEventHandler onCancel = (_, e) =>
+        {
+            e.Cancel = true;
+            cts.Cancel();
+            Console.WriteLine("\n[작업 취소 요청됨]");
+        };
+        Console.CancelKeyPress += onCancel;
+        try
+        {
+            var result = await toolkit.DumpIsilAsync(game, outDir, Console.WriteLine, cts.Token);
+            if (cts.IsCancellationRequested) { Console.Error.WriteLine(result.Text); return Cancelled; }
+            return Print(result);
+        }
+        finally
+        {
+            Console.CancelKeyPress -= onCancel;
+        }
     }
 
     private static void PrintUsage()
@@ -309,8 +372,11 @@ Modding Support Tool {AppPaths.Version} — MelonLoader 모드(DLL) 작성용 C#
 
 ISIL 본문 및 메서드 로직 분석 (Cpp2IL 연계)
   dump-isil <게임폴더> [-o 출력폴더]       Cpp2IL을 실행해 게임 전체 메서드 본문(ISIL) 덤프
-  isil <타입> [메서드] [--dummy 폴더]      메서드 내부 ISIL/디스어셈블리 및 필드 오프셋 조회
-  search-isil <검색어> [--type 타입] [--limit N]  ISIL 덤프 전체에서 호출/필드/문자열 고속 검색
+  isil <타입> [메서드] [--isil 폴더] [--dummy 폴더] [--max-chars N]
+                                        메서드 내부 ISIL/디스어셈블리 및 필드 오프셋 조회
+  search-isil <검색어> [--type 타입] [--limit N] [--isil 폴더]
+                                        ISIL 덤프 전체에서 호출/필드/문자열 고속 검색
+       --isil 생략 시: 마지막 dump-isil 결과 → 레퍼런스(reference.json)의 게임 루트 순으로 찾음
 
 AI 에이전트 연동
   mcp [--ref 덤프폴더]                    MCP 서버(stdio)로 실행 — 에이전트가 직접 띄웁니다
