@@ -36,6 +36,7 @@ This guide covers how to use `Modding Support Tool` (GUI, drag and drop, CLI, AI
 - **Shortcuts** — `Ctrl + Enter` starts a dump, `Esc` stops the running job.
 - **[복사]** (next to the MCP command) — copies the MCP server command to the clipboard. **[로그 복사]** — copies the whole log (for bug reports or pasting into an agent).
 - **Log auto-scroll** — follows new output only while you are at the bottom. While you scroll up to read earlier lines it stays put, and it resumes following once you scroll back to the bottom.
+- **Drag and drop** — drop a game folder or DLL anywhere on the window to put it in the input path box and rerun detection. Drops are ignored while a job runs, and anything that is not a local folder or file is reported as a failure on the status line.
 
 ---
 

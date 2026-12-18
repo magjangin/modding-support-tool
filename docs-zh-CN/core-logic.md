@@ -64,6 +64,9 @@ flowchart LR
 
 从游戏根目录查找 `*_Data` 时，最多扫描 8 层深度、**最多 4,000 个文件夹**（防止传入盘符根目录时卡死）。接收 `CancellationToken`，GUI 有新输入时会取消前一次扫描。
 
+- **目标程序集名称检查**：`TargetAssemblyNames`（GUI 目标框、CLI `--targets`、MCP `targets`）只接受输入文件夹内的文件名。含路径的项（如 `..\Other.dll`、`C:\x.dll`）会被跳过，同一名称写两次也只转储一次（以前会清空并重写同一模块文件夹）。
+- **无法创建输出文件夹**：只读驱动器或非法字符导致无法创建输出文件夹时，不再抛出异常，而是记录 `[오류] 출력 폴더를 만들 수 없습니다` 并返回失败结果。
+
 ---
 
 ## 2. 内置 SignatureDumper (`Core/BuiltinSignatureDumper.cs`)
@@ -150,6 +153,9 @@ Mono 游戏用 `ilspycmd` 会连方法体一起反编译，文件很大。大纲
 
 智能体（MCP/CLI）通过该文件无需猜测即可得知参考资料类型，同时也作为索引缓存的更新依据（修改时间）。
 
+- **安全写入**：`reference.json` 先写入 `reference.json.tmp` 再替换，写入中断时不会留下写了一半的文件。
+- **保留无法读取的文件**：现有 `reference.json` 损坏无法读取时，覆盖前先另存为 `reference.json.bak`。手动改成 `"modules": null` 的文件也按空列表读取。
+
 ---
 
 ## 5. 参考资料索引 (`Core/Reference/ReferenceIndex.cs`)
@@ -205,6 +211,8 @@ Mono 游戏用 `ilspycmd` 会连方法体一起反编译，文件很大。大纲
 会一并带入原文件的 `using` 和类型命名空间，直接粘贴生成的代码即可解析名称。
 Il2Cpp 会附上内联、不支持 Transpiler、`TryCast` 等注意事项，Mono 则附上 `___字段` 注入说明。
 
+- **空成员名**：先去掉成员名前后空白，为空时提示“名称为空”。以前相似成员提示会列出该类型的全部成员。
+
 ---
 
 ## 7. MelonLoader 模组模板 (`MelonModTemplate`)
@@ -240,6 +248,10 @@ Il2Cpp 会附上内联、不支持 Transpiler、`TryCast` 等注意事项，Mono
 - **进度随完成结束**：工具返回响应后，不再为该请求发送 `notifications/progress`。多个输出回调同时触发时，每 300ms 窗口只发送一次
 - **日志同步**：请求并行处理，因此 stderr 日志写入器用 `TextWriter.Synchronized` 包装
 - **工具注解与模式**：除 `readOnlyHint` 外，显式给出 `destructiveHint`（仅转储、ISIL 转储和可 `overwrite` 的模板工具为 true）与 `idempotentHint`，输入模式中带有 `default`、`minimum`、`maximum`
+
+- **批处理检查**：空批处理（`[]`）和批处理中不是对象的项，按 JSON-RPC 2.0 分别回复 `-32600 Invalid Request`。以前会被静默丢弃，客户端一直等待响应。
+- **相同 id 的请求**：多个请求使用相同 id 时，先结束的请求不再删除后一个请求的取消项（`notifications/cancelled` 继续有效）。
+- **进度通知文本**：200 字截断使用 `TextCut.Head`，不会拆开代理对。
 
 ---
 

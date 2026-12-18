@@ -18,7 +18,7 @@
 | [`docs/`](.) | 문서. |
 | [`ModdingSupportTool/`](../ModdingSupportTool) | C# 애플리케이션. |
 | `Publish/`, `Decompiled/` | 게시 결과, 기본 덤프 출력 (Git 제외). |
-| [`tests/ModdingSupportTool.SelfTests/`](../tests/ModdingSupportTool.SelfTests) | 외부 패키지 없이 도는 자가 점검(`dotnet run --project tests/ModdingSupportTool.SelfTests`, 실패 시 종료 코드 1). CLI 옵션 파싱, ISIL 폴더 판정, 레퍼런스 색인, 에이전트 설치(임시 홈), MCP 응답을 확인한다. |
+| [`tests/ModdingSupportTool.SelfTests/`](../tests/ModdingSupportTool.SelfTests) | 외부 패키지 없이 도는 자가 점검(`dotnet run --project tests/ModdingSupportTool.SelfTests`, 실패 시 종료 코드 1). CLI 옵션 파싱, ISIL 폴더 판정, 레퍼런스 색인, 에이전트 설치(임시 홈), MCP 응답·배치 검사, `reference.json` 기록, 덤프 대상 이름 검사를 확인한다. |
 
 ---
 
@@ -97,6 +97,7 @@
 - [`MainWindow.axaml`](../ModdingSupportTool/Views/MainWindow.axaml) — 헤더/엔진 선택, 입력·프리셋, 출력·옵션, AI 에이전트 연동, 실행 제어, 로그.
 - [`MainWindow.axaml.cs`](../ModdingSupportTool/Views/MainWindow.axaml.cs) — 새 로그가 오면 맨 아래로 스크롤.
   맨 아래를 보고 있을 때만 따라가고, 위로 올려 읽는 중에는 스크롤을 유지한다.
+  창에 끌어다 놓은 폴더·DLL을 `MainViewModel.AcceptDroppedPath`로 넘겨 입력 경로로 쓴다.
 
 ### 📂 `Assets/`
 - `app-icon.ico` / `app-icon.png` — 앱 아이콘. `avalonia-logo.ico` — 하위 호환용 동일 아이콘.

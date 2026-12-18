@@ -44,9 +44,12 @@ public sealed class ReferenceManifest
 
         try
         {
-            return JsonSerializer.Deserialize<ReferenceManifest>(File.ReadAllText(path), JsonOptions);
+            var manifest = JsonSerializer.Deserialize<ReferenceManifest>(File.ReadAllText(path), JsonOptions);
+            // "modules": null 처럼 손으로 고친 파일도 읽을 수 있게 한다. (예전에는 Record에서 NullReferenceException)
+            if (manifest != null) manifest.Modules ??= new List<ReferenceModule>();
+            return manifest;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
             return null;
         }
@@ -55,7 +58,15 @@ public sealed class ReferenceManifest
     /// <summary>모듈 하나의 덤프 결과를 매니페스트에 반영한다. (같은 이름의 모듈은 교체)</summary>
     public static void Record(string outputDirectory, GameInfo? game, UnityBackend backend, ReferenceModule module)
     {
-        var manifest = Load(outputDirectory) ?? new ReferenceManifest();
+        string path = Path.Combine(outputDirectory, FileName);
+        var manifest = Load(outputDirectory);
+        if (manifest == null && File.Exists(path))
+        {
+            // 읽지 못한 기존 파일을 새 파일로 덮으면 다른 모듈 기록이 사라진다. 덮기 전에 옆에 남겨 둔다.
+            try { File.Copy(path, path + ".bak", overwrite: true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        manifest ??= new ReferenceManifest();
         manifest.ToolVersion = AppPaths.Version;
         manifest.UpdatedAt = DateTime.Now;
         if (game != null)
@@ -72,7 +83,19 @@ public sealed class ReferenceManifest
         manifest.Modules = manifest.Modules.OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase).ToList();
 
         Directory.CreateDirectory(outputDirectory);
-        File.WriteAllText(Path.Combine(outputDirectory, FileName), JsonSerializer.Serialize(manifest, JsonOptions));
+
+        // 임시 파일에 쓰고 바꿔 넣는다. 쓰는 도중 중단되어도 기존 reference.json이 반쯤 쓰인 채로 남지 않는다.
+        string temp = path + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, JsonSerializer.Serialize(manifest, JsonOptions));
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(temp); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
     }
 }
 

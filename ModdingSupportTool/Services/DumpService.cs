@@ -124,6 +124,12 @@ public class DumpService
             .Where(t => t.Length > 0)
             .ToArray();
 
+    internal static bool IsPlainFileName(string name) =>
+        name.Length > 0 &&
+        name != "." && name != ".." &&
+        name.IndexOfAny(new[] { '/', '\\', ':' }) < 0 &&
+        name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
+
     public static string GetOutlineDirectory(string outputDirectory)
     {
         if (string.IsNullOrWhiteSpace(outputDirectory)) return string.Empty;
@@ -151,7 +157,16 @@ public class DumpService
             return DumpResult.Empty;
         }
 
-        Directory.CreateDirectory(request.OutputDirectory);
+        try
+        {
+            Directory.CreateDirectory(request.OutputDirectory);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            // 읽기 전용 드라이브·잘못된 문자 등. 예외로 호출자(GUI·CLI·MCP)까지 올리지 않고 원인을 로그로 남긴다.
+            log($"[오류] 출력 폴더를 만들 수 없습니다: {request.OutputDirectory} ({ex.Message})");
+            return DumpResult.Empty;
+        }
         var watch = Stopwatch.StartNew();
 
         log("=== 덤프 작업 시작 ===");
@@ -202,8 +217,18 @@ public class DumpService
         }
 
         var files = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string target in ParseTargets(request.TargetAssemblyNames))
         {
+            // 대상은 입력 폴더 안의 파일 이름만 받는다. 경로가 섞이면 입력 폴더 밖 DLL을 덤프하고 모듈 이름이 겹칠 수 있다.
+            if (!IsPlainFileName(target))
+            {
+                log($"[건너뜀] 대상 어셈블리는 파일 이름만 쓸 수 있습니다: {target}");
+                continue;
+            }
+            // 같은 이름을 두 번 적으면 같은 모듈 폴더를 지우고 다시 덤프하게 되므로 한 번만 처리한다.
+            if (!seen.Add(target)) continue;
+
             string dllPath = Path.Combine(request.InputPath, target);
             if (File.Exists(dllPath)) files.Add(dllPath);
             else log($"[건너뜀] 대상 어셈블리 파일이 존재하지 않습니다: {dllPath}");

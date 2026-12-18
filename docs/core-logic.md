@@ -62,6 +62,9 @@ flowchart LR
 
 게임 루트에서 `*_Data`를 찾을 땐 최대 8단계 깊이, **최대 4,000개 폴더**까지만 돕니다(드라이브 루트를 넣어도 멈추지 않도록). `CancellationToken`을 받아서 GUI에서 새 입력이 오면 이전 탐색을 취소합니다.
 
+- **대상 어셈블리 이름 검사**: `TargetAssemblyNames`(GUI 대상 칸, CLI `--targets`, MCP `targets`)는 입력 폴더 안의 파일 이름만 받습니다. `..\Other.dll`·`C:\x.dll`처럼 경로가 섞이면 건너뛰고, 같은 이름을 두 번 적으면 한 번만 덤프합니다(같은 모듈 폴더를 지우고 다시 쓰던 문제).
+- **출력 폴더 생성 실패**: 읽기 전용 드라이브나 잘못된 문자로 출력 폴더를 만들 수 없으면 예외 대신 `[오류] 출력 폴더를 만들 수 없습니다`를 남기고 실패 결과를 돌려줍니다.
+
 ---
 
 ## 2. 내장 SignatureDumper (`Core/BuiltinSignatureDumper.cs`)
@@ -148,6 +151,9 @@ KALPA(1,177파일) 기준: **2.55초 → 0.77초**, 줄 108,465 → 40,398(62.8%
 
 에이전트(MCP/CLI)는 이 파일로 레퍼런스 종류를 추측 없이 알고, 색인 캐시의 갱신 기준(수정 시각)으로도 씁니다.
 
+- **안전한 기록**: `reference.json`은 `reference.json.tmp`에 쓴 뒤 바꿔 넣으므로, 쓰는 도중 중단되어도 반쯤 쓰인 파일이 남지 않습니다.
+- **읽지 못한 파일 보존**: 기존 `reference.json`이 깨져 읽을 수 없으면 덮어쓰기 전에 `reference.json.bak`으로 남깁니다. `"modules": null`처럼 손으로 고친 파일도 빈 목록으로 읽습니다.
+
 ---
 
 ## 5. 레퍼런스 색인 (`Core/Reference/ReferenceIndex.cs`)
@@ -203,6 +209,8 @@ KALPA(1,177파일) 기준: **2.55초 → 0.77초**, 줄 108,465 → 40,398(62.8%
 원본 파일의 `using`과 타입 네임스페이스를 함께 넣어, 생성 코드를 그대로 붙여도 이름이 해석됩니다.
 Il2Cpp면 인라인·Transpiler 불가·`TryCast` 같은 주의점을, Mono면 `___필드` 주입 안내를 덧붙입니다.
 
+- **빈 멤버 이름**: 멤버 이름 앞뒤 공백을 지운 뒤 비어 있으면 "이름이 비어 있습니다"로 알립니다. 예전에는 비슷한 멤버 안내에 타입의 모든 멤버가 나왔습니다.
+
 ---
 
 ## 7. MelonLoader 모드 템플릿 (`MelonModTemplate`)
@@ -238,6 +246,10 @@ Il2Cpp면 인라인·Transpiler 불가·`TryCast` 같은 주의점을, Mono면 `
 - **진행률 종료**: 도구가 끝나 응답을 보낸 뒤에는 그 요청의 `notifications/progress`를 더 보내지 않습니다. 여러 출력 콜백이 동시에 들어와도 300ms 창마다 한 번만 보냅니다
 - **로그 동기화**: 요청을 병렬로 처리하므로 stderr 로그 작성기를 `TextWriter.Synchronized`로 감쌉니다
 - **도구 주석·스키마**: `readOnlyHint` 외에 `destructiveHint`(덤프·ISIL 덤프·`overwrite` 가능한 템플릿만 true), `idempotentHint`를 명시하고, 입력 스키마에 `default`·`minimum`·`maximum`을 싣습니다
+
+- **배치 검사**: 빈 배치(`[]`)와 배치 안의 객체가 아닌 항목은 JSON-RPC 2.0대로 각각 `-32600 Invalid Request`로 답합니다. 예전에는 조용히 버려 클라이언트가 응답을 기다렸습니다.
+- **같은 id 요청**: 같은 id로 요청이 겹쳐도 먼저 끝난 요청이 나중 요청의 취소 항목을 지우지 않습니다(`notifications/cancelled`가 계속 동작).
+- **진행 알림 문구**: 200자 자르기가 서로게이트 쌍을 가르지 않도록 `TextCut.Head`를 씁니다.
 
 ---
 
