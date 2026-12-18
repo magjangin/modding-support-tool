@@ -1,6 +1,8 @@
 using System;
 using System.ComponentModel;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using ModdingSupportTool.ViewModels;
 
@@ -14,6 +16,34 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+
+        // 게임 폴더나 DLL을 창에 끌어다 놓으면 입력 경로로 쓴다. (run_dump.bat 드롭과 같은 흐름을 GUI에서도)
+        AddHandler(DragDrop.DragOverEvent, OnDragOver);
+        AddHandler(DragDrop.DropEvent, OnDrop);
+    }
+
+    private void OnDragOver(object? sender, DragEventArgs e)
+    {
+        bool accept = _viewModel is { IsBusy: false } && e.DataTransfer.Contains(DataFormat.File);
+        e.DragEffects = accept ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void OnDrop(object? sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (_viewModel == null) return;
+        var files = e.DataTransfer.TryGetFiles();
+        string? path = null;
+        if (files != null)
+        {
+            foreach (var item in files)
+            {
+                path = item.TryGetLocalPath();
+                if (!string.IsNullOrEmpty(path)) break;
+            }
+        }
+        _viewModel.AcceptDroppedPath(path);
     }
 
     // 새 로그가 붙으면 맨 아래로 스크롤해서 진행 상황이 계속 보이게 한다.

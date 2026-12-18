@@ -20,7 +20,7 @@ This document summarizes the project's folders and files by role. See [core-logi
 | [`docs/`](../docs) | Documentation. |
 | [`ModdingSupportTool/`](../ModdingSupportTool) | C# application. |
 | `Publish/`, `Decompiled/` | Publish output and default dump output (Git-ignored). |
-| [`tests/ModdingSupportTool.SelfTests/`](../tests/ModdingSupportTool.SelfTests) | Self-check that runs without external packages (`dotnet run --project tests/ModdingSupportTool.SelfTests`, exit code 1 on failure). Covers CLI option parsing, ISIL folder detection, the reference index, agent install (temporary home) and MCP responses. |
+| [`tests/ModdingSupportTool.SelfTests/`](../tests/ModdingSupportTool.SelfTests) | Self-check that runs without external packages (`dotnet run --project tests/ModdingSupportTool.SelfTests`, exit code 1 on failure). Covers CLI option parsing, ISIL folder detection, the reference index, agent install (temporary home) MCP responses and batch validation, `reference.json` writes, and dump target name checks. |
 
 ---
 
@@ -99,6 +99,7 @@ The **single source of truth** for the skill MDs. It can be installed directly a
 - [`MainWindow.axaml`](../ModdingSupportTool/Views/MainWindow.axaml) — Header/engine selection, input/presets, output/options, AI agent integration, execution controls, log.
 - [`MainWindow.axaml.cs`](../ModdingSupportTool/Views/MainWindow.axaml.cs) — Auto-scrolls to bottom when new log entries arrive.
   Follows only while you are at the bottom and keeps your position while you scroll up to read.
+  Passes a folder or DLL dropped on the window to `MainViewModel.AcceptDroppedPath` as the input path.
 
 ### 📂 `Assets/`
 - `app-icon.ico` / `app-icon.png` — Application icon. `avalonia-logo.ico` — Same icon kept for backward compatibility.
