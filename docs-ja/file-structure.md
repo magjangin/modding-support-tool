@@ -20,7 +20,7 @@
 | [`docs/`](../docs) | ドキュメント。 |
 | [`ModdingSupportTool/`](../ModdingSupportTool) | C# アプリケーション。 |
 | `Publish/`, `Decompiled/` | 発行成果物、既定のダンプ出力（Git 管理対象外）。 |
-| [`tests/ModdingSupportTool.SelfTests/`](../tests/ModdingSupportTool.SelfTests) | 外部パッケージなしで動く自己点検（`dotnet run --project tests/ModdingSupportTool.SelfTests`、失敗時は終了コード 1）。CLI オプション解析、ISIL フォルダ判定、リファレンス索引、エージェントのインストール（一時ホーム）、MCP 応答を確認する。 |
+| [`tests/ModdingSupportTool.SelfTests/`](../tests/ModdingSupportTool.SelfTests) | 外部パッケージなしで動く自己点検（`dotnet run --project tests/ModdingSupportTool.SelfTests`、失敗時は終了コード 1）。CLI オプション解析、ISIL フォルダ判定、リファレンス索引、エージェントのインストール（一時ホーム）、MCP 応答・バッチ検査、`reference.json` の書き込み、ダンプ対象名の検査を確認する。 |
 
 ---
 
@@ -99,6 +99,7 @@
 - [`MainWindow.axaml`](../ModdingSupportTool/Views/MainWindow.axaml) — ヘッダー／エンジン選択、入力・プリセット、出力・オプション、AI エージェント連携、実行制御、ログ。
 - [`MainWindow.axaml.cs`](../ModdingSupportTool/Views/MainWindow.axaml.cs) — 新規ログ到着時に最下部へ自動スクロール。
   一番下を見ているときだけ追従し、上にスクロールして読んでいる間は位置を保つ。
+  ウィンドウにドロップされたフォルダ・DLL を `MainViewModel.AcceptDroppedPath` に渡して入力パスにする。
 
 ### 📂 `Assets/`
 - `app-icon.ico` / `app-icon.png` — アプリアイコン。`avalonia-logo.ico` — 後方互換用の同一アイコン。

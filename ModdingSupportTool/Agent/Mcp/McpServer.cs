@@ -109,9 +109,17 @@ public sealed class McpServer : IDisposable
 
         if (node is JsonArray batch)
         {
+            // JSON-RPC 2.0: 빈 배치와 객체가 아닌 항목은 각각 Invalid Request로 답한다. (예전에는 조용히 버려 클라이언트가 응답을 기다렸다)
+            if (batch.Count == 0)
+            {
+                await SendAsync(ErrorResponse(null, -32600, "Invalid Request: 빈 배치"));
+                return;
+            }
+
             foreach (var item in batch)
             {
                 if (item is JsonObject obj) await HandleMessageAsync(obj, ct);
+                else await SendAsync(ErrorResponse(null, -32600, "Invalid Request: 배치 항목은 객체여야 합니다"));
             }
         }
         else if (node is JsonObject message)
@@ -221,6 +229,7 @@ public sealed class McpServer : IDisposable
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         string? key = id?.ToJsonString();
+        // 같은 id로 요청이 겹치면 나중 요청이 취소 대상이 된다. 먼저 끝난 요청이 나중 요청의 항목을 지우지 않도록 자기 CTS일 때만 지운다.
         if (key != null) _inflight[key] = cts;
 
         var watch = Stopwatch.StartNew();
@@ -262,7 +271,7 @@ public sealed class McpServer : IDisposable
         }
         finally
         {
-            if (key != null) _inflight.TryRemove(key, out _);
+            if (key != null) _inflight.TryRemove(new KeyValuePair<string, CancellationTokenSource>(key, cts));
         }
     }
 
@@ -301,7 +310,7 @@ public sealed class McpServer : IDisposable
                 {
                     ["progressToken"] = _token.DeepClone(),
                     ["progress"] = n,
-                    ["message"] = line.Length > 200 ? line[..200] : line
+                    ["message"] = TextCut.Head(line, 200)
                 }
             });
         }

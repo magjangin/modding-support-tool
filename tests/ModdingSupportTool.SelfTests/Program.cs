@@ -35,6 +35,9 @@ internal static class Program
             ReferenceIndexTests(Path.Combine(scratch, "ref"));
             await AgentInstallerTests(Path.Combine(scratch, "agent"));
             await McpServerTests();
+            await McpBatchTests();
+            ReferenceManifestTests(Path.Combine(scratch, "manifest"));
+            await DumpServiceTests(Path.Combine(scratch, "dump"));
         }
         finally
         {
@@ -237,5 +240,76 @@ internal static class Program
         Check("필수 인자 누락은 isError 결과", responses.TryGetValue(3, out var missing) && missing["result"]?["isError"]?.GetValue<bool>() == true);
         Check("이름이 문자열이 아니면 -32602", responses.TryGetValue(4, out var badName) && badName["error"]?["code"]?.GetValue<int>() == -32602);
         Check("모르는 도구는 -32602", responses.TryGetValue(5, out var unknown) && unknown["error"]?["code"]?.GetValue<int>() == -32602);
+    }
+    private static async Task<List<JsonNode>> RunMcpAsync(params string[] lines)
+    {
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes(string.Join("\n", lines) + "\n"));
+        using var output = new MemoryStream();
+        using (var server = new McpServer(input, output, TextWriter.Null, new ModdingToolkit()))
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await server.RunAsync(timeout.Token);
+        }
+        return Encoding.UTF8.GetString(output.ToArray())
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => JsonNode.Parse(l)!)
+            .ToList();
+    }
+
+    private static async Task McpBatchTests()
+    {
+        Console.WriteLine("[McpServer 배치]");
+        var empty = await RunMcpAsync("[]");
+        Check("빈 배치는 -32600 한 개", empty.Count == 1 && empty[0]["error"]?["code"]?.GetValue<int>() == -32600, $"{empty.Count}개");
+
+        var mixed = await RunMcpAsync("""[1, {"jsonrpc":"2.0","id":6,"method":"ping"}, "x"]""");
+        int invalid = mixed.Count(n => n["error"]?["code"]?.GetValue<int>() == -32600);
+        Check("객체가 아닌 배치 항목마다 -32600", invalid == 2, $"{invalid}개");
+        Check("배치 안의 정상 요청은 응답", mixed.Any(n => n["id"]?.GetValue<int>() == 6 && n["result"] != null));
+    }
+
+    private static void ReferenceManifestTests(string root)
+    {
+        Console.WriteLine("[ReferenceManifest]");
+        Directory.CreateDirectory(root);
+        string path = Path.Combine(root, ReferenceManifest.FileName);
+
+        File.WriteAllText(path, """{"schema":1,"modules":null}""");
+        var loaded = ReferenceManifest.Load(root);
+        Check("modules가 null이어도 빈 목록으로 읽음", loaded?.Modules != null && loaded.Modules.Count == 0);
+
+        ReferenceManifest.Record(root, null, UnityBackend.Mono, new ReferenceModule { Name = "Assembly-CSharp", Engine = "ilspycmd", Path = "Assembly-CSharp" });
+        Check("modules null 파일에 기록", ReferenceManifest.Load(root)?.Modules.Count == 1);
+        Check("임시 파일이 남지 않음", !File.Exists(path + ".tmp"));
+
+        File.WriteAllText(path, "{ 깨진 json");
+        ReferenceManifest.Record(root, null, UnityBackend.Mono, new ReferenceModule { Name = "Other", Engine = "ilspycmd", Path = "Other" });
+        Check("읽지 못한 파일은 .bak으로 남김", File.Exists(path + ".bak") && File.ReadAllText(path + ".bak") == "{ 깨진 json");
+        Check("새 기록은 정상 JSON", ReferenceManifest.Load(root)?.Modules.Count == 1);
+    }
+
+    private static async Task DumpServiceTests(string root)
+    {
+        Console.WriteLine("[DumpService]");
+        Check("파일 이름은 허용", DumpService.IsPlainFileName("Assembly-CSharp.dll"));
+        Check("상대 경로는 거부", !DumpService.IsPlainFileName(@"..\Other\Evil.dll") && !DumpService.IsPlainFileName("sub/Evil.dll"));
+        Check("드라이브 경로는 거부", !DumpService.IsPlainFileName(@"C:\Evil.dll") && !DumpService.IsPlainFileName(".."));
+
+        Directory.CreateDirectory(root);
+        string blocker = Path.Combine(root, "not-a-folder");
+        File.WriteAllText(blocker, "x");
+        var lines = new List<string>();
+        var result = await new DumpService().RunDumpAsync(
+            new DumpRequest { InputPath = root, OutputDirectory = Path.Combine(blocker, "out") },
+            lines.Add, CancellationToken.None);
+        Check("출력 폴더를 못 만들면 예외 대신 실패 결과", !result.IsSuccess && lines.Any(l => l.Contains("출력 폴더를 만들 수 없습니다")),
+            string.Join(" | ", lines));
+
+        var lines2 = new List<string>();
+        await new DumpService().RunDumpAsync(
+            new DumpRequest { InputPath = root, OutputDirectory = Path.Combine(root, "out"), TargetAssemblyNames = "A.dll, a.dll, ../B.dll" },
+            lines2.Add, CancellationToken.None);
+        Check("중복 대상은 한 번만", lines2.Count(l => l.Contains("A.dll", StringComparison.OrdinalIgnoreCase) && l.Contains("[건너뜀]")) == 1, string.Join(" | ", lines2));
+        Check("경로가 섞인 대상은 건너뜀", lines2.Any(l => l.Contains("파일 이름만")));
     }
 }

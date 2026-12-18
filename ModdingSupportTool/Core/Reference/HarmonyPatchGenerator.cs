@@ -39,7 +39,14 @@ public static partial class HarmonyPatchGenerator
             return new PatchGenerationResult(null, $"'{type.FullName}'의 선언을 파일에서 찾지 못했습니다: {index.GetOutlinePath(type)}", Array.Empty<string>());
         }
 
-        var targets = CollectTargets(typeNode, type, memberName.Trim());
+        // 앞뒤 공백을 지운 이름으로 찾고 안내한다. (예전에는 대상 찾기만 공백을 지워, 빈 이름이면 "비슷한 멤버"에 모든 멤버가 나왔다)
+        memberName = (memberName ?? string.Empty).Trim();
+        if (memberName.Length == 0)
+        {
+            return new PatchGenerationResult(null, "패치할 메서드·프로퍼티·생성자 이름이 비어 있습니다.", Array.Empty<string>());
+        }
+
+        var targets = CollectTargets(typeNode, type, memberName);
         if (targets.Count == 0)
         {
             var similar = type.Members
