@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="https://dotnet.microsoft.com/"><img src="https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white" alt=".NET 10" /></a>
-  <a href="https://avaloniaui.net/"><img src="https://img.shields.io/badge/UI-Avalonia%2012.2.1-8A2BE2?logo=avalonia&logoColor=white" alt="Avalonia UI 12.2.1" /></a>
+  <a href="https://avaloniaui.net/"><img src="https://img.shields.io/badge/UI-Avalonia%2012.2.2-8A2BE2?logo=avalonia&logoColor=white" alt="Avalonia UI 12.2.2" /></a>
   <img src="https://img.shields.io/badge/Version-v0.1.5-2EA44F" alt="Version v0.1.5" />
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D6?logo=windows&logoColor=white" alt="Windows" />
   <img src="https://img.shields.io/badge/AI-MCP%20%2B%20Agent%20Skills-D97757" alt="MCP + Agent Skills" />
