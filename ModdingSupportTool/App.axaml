@@ -10,6 +10,12 @@
     </Application.DataTemplates>
 
     <Application.Styles>
-        <FluentTheme />
+        <FluentTheme>
+          <FluentTheme.Palettes>
+            <ColorPaletteResources x:Key="Dark" Accent="#4C8DFF" RegionColor="#13161C" AltHigh="#13161C" AltMediumHigh="#12151B" AltMedium="#12151B" AltMediumLow="#12151B" ChromeLow="#181C24" ChromeMediumLow="#181C24" ChromeMedium="#1D222C" ChromeHigh="#4A5568" ListLow="#232935" ListMedium="#2C3443" />
+            <ColorPaletteResources x:Key="Light" Accent="#4C8DFF" />
+          </FluentTheme.Palettes>
+        </FluentTheme>
+        <StyleInclude Source="/Styles/Hwa.axaml" />
     </Application.Styles>
 </Application>

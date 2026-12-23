@@ -1,0 +1,141 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!--
+    도구들이 함께 쓰는 모양. 여러 저장소에 같은 파일이 들어 있으므로 여기만 따로 고치지 않는다.
+    색의 바탕(창·입력칸·목록)은 App.axaml의 FluentTheme.Palettes가 정하고, 이 파일은 크기·간격·카드·안내 문구를 정한다.
+
+    card    묶음 상자            num    순서 번호(① 대신 쓰는 동그라미)
+    section 묶음 제목            muted  보조 설명      hint 작은 보조 설명
+    empty   목록이 비었을 때 가운데 안내(StackPanel). 다음에 할 일을 적는다.
+    danger  되돌리기 어려운 동작의 버튼    bad  잘못된 값·상태를 알리는 글자
+  -->
+  <Styles.Resources>
+    <ResourceDictionary>
+      <CornerRadius x:Key="ControlCornerRadius">6</CornerRadius>
+      <CornerRadius x:Key="OverlayCornerRadius">10</CornerRadius>
+      <x:Double x:Key="TabItemHeaderFontSize">15</x:Double>
+      <x:Double x:Key="TabItemMinHeight">40</x:Double>
+      <FontWeight x:Key="TabItemHeaderThemeFontWeight">SemiBold</FontWeight>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="HwaCard">#1B2029</SolidColorBrush>
+          <SolidColorBrush x:Key="HwaSunken">#101319</SolidColorBrush>
+          <SolidColorBrush x:Key="HwaLine">#2B323F</SolidColorBrush>
+          <SolidColorBrush x:Key="HwaMuted">#9AA6B8</SolidColorBrush>
+          <SolidColorBrush x:Key="HwaDanger">#FF8A80</SolidColorBrush>
+          <!-- WinUI에만 있고 Avalonia에는 없는 이름. 정의하지 않으면 글자가 검정으로 나온다. -->
+          <SolidColorBrush x:Key="TextFillColorSecondaryBrush">#B6C0CF</SolidColorBrush>
+          <SolidColorBrush x:Key="TextFillColorTertiaryBrush">#8E9AAD</SolidColorBrush>
+          <SolidColorBrush x:Key="CardStrokeColorDefaultBrush">#2B323F</SolidColorBrush>
+          <SolidColorBrush x:Key="DividerStrokeColorDefaultBrush">#2B323F</SolidColorBrush>
+          <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush">#1B2029</SolidColorBrush>
+          <SolidColorBrush x:Key="CardBackgroundFillColorSecondaryBrush">#171B23</SolidColorBrush>
+          <SolidColorBrush x:Key="LayerFillColorDefaultBrush">#171B23</SolidColorBrush>
+          <SolidColorBrush x:Key="LayerOnAcrylicAccentFillColorDefaultBrush">#1B2029</SolidColorBrush>
+          <SolidColorBrush x:Key="SolidBackgroundFillColorBaseBrush">#13161C</SolidColorBrush>
+          <!-- 못 누르는 버튼이 누를 수 있는 버튼보다 눈에 띄지 않게 한다. -->
+          <SolidColorBrush x:Key="ButtonBackground">#2A313D</SolidColorBrush>
+          <SolidColorBrush x:Key="ButtonBackgroundPointerOver">#364052</SolidColorBrush>
+          <SolidColorBrush x:Key="ButtonBackgroundPressed">#222833</SolidColorBrush>
+          <SolidColorBrush x:Key="ButtonBackgroundDisabled">#1A1E26</SolidColorBrush>
+          <SolidColorBrush x:Key="ButtonForegroundDisabled">#66707F</SolidColorBrush>
+          <SolidColorBrush x:Key="ButtonBorderBrushDisabled">#242A35</SolidColorBrush>
+          <SolidColorBrush x:Key="TextControlBackgroundDisabled">#1A1E26</SolidColorBrush>
+          <SolidColorBrush x:Key="TextControlForegroundDisabled">#66707F</SolidColorBrush>
+          <SolidColorBrush x:Key="TextControlBorderBrushDisabled">#242A35</SolidColorBrush>
+          <SolidColorBrush x:Key="AccentButtonBackgroundDisabled">#1A1E26</SolidColorBrush>
+          <SolidColorBrush x:Key="AccentButtonForegroundDisabled">#66707F</SolidColorBrush>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="HwaCard">#FFFFFF</SolidColorBrush>
+          <SolidColorBrush x:Key="HwaSunken">#F1F3F7</SolidColorBrush>
+          <SolidColorBrush x:Key="HwaLine">#D9DEE7</SolidColorBrush>
+          <SolidColorBrush x:Key="HwaMuted">#5B6675</SolidColorBrush>
+          <SolidColorBrush x:Key="HwaDanger">#C62828</SolidColorBrush>
+          <!-- WinUI에만 있고 Avalonia에는 없는 이름. 정의하지 않으면 글자가 검정으로 나온다. -->
+          <SolidColorBrush x:Key="TextFillColorSecondaryBrush">#4A5464</SolidColorBrush>
+          <SolidColorBrush x:Key="TextFillColorTertiaryBrush">#5B6675</SolidColorBrush>
+          <SolidColorBrush x:Key="CardStrokeColorDefaultBrush">#D9DEE7</SolidColorBrush>
+          <SolidColorBrush x:Key="DividerStrokeColorDefaultBrush">#D9DEE7</SolidColorBrush>
+          <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush">#FFFFFF</SolidColorBrush>
+          <SolidColorBrush x:Key="CardBackgroundFillColorSecondaryBrush">#F6F7FA</SolidColorBrush>
+          <SolidColorBrush x:Key="LayerFillColorDefaultBrush">#F6F7FA</SolidColorBrush>
+          <SolidColorBrush x:Key="LayerOnAcrylicAccentFillColorDefaultBrush">#FFFFFF</SolidColorBrush>
+          <SolidColorBrush x:Key="SolidBackgroundFillColorBaseBrush">#F1F3F7</SolidColorBrush>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Styles.Resources>
+
+  <Style Selector="Button, DropDownButton">
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.danger">
+    <Setter Property="Foreground" Value="{DynamicResource HwaDanger}" />
+  </Style>
+  <Style Selector="ListBoxItem">
+    <Setter Property="CornerRadius" Value="6" />
+  </Style>
+  <Style Selector="ToolTip">
+    <Setter Property="MaxWidth" Value="420" />
+  </Style>
+
+  <Style Selector="Border.card">
+    <Setter Property="Background" Value="{DynamicResource HwaCard}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource HwaLine}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="14" />
+  </Style>
+  <Style Selector="Border.sunken">
+    <Setter Property="Background" Value="{DynamicResource HwaSunken}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource HwaLine}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="10" />
+  </Style>
+  <Style Selector="Border.num">
+    <Setter Property="Width" Value="22" />
+    <Setter Property="Height" Value="22" />
+    <Setter Property="CornerRadius" Value="11" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Background" Value="{DynamicResource SystemControlHighlightAccentBrush}" />
+  </Style>
+  <Style Selector="Border.num > TextBlock">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="Foreground" Value="White" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="TextBlock.section">
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="TextBlock.muted">
+    <Setter Property="Foreground" Value="{DynamicResource HwaMuted}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+  <Style Selector="TextBlock.hint">
+    <Setter Property="Foreground" Value="{DynamicResource HwaMuted}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+  <Style Selector="TextBlock.bad">
+    <Setter Property="Foreground" Value="{DynamicResource HwaDanger}" />
+  </Style>
+  <Style Selector="StackPanel.empty">
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Spacing" Value="8" />
+    <Setter Property="Margin" Value="24" />
+    <Setter Property="MaxWidth" Value="460" />
+  </Style>
+  <Style Selector="StackPanel.empty > TextBlock">
+    <Setter Property="TextAlignment" Value="Center" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+</Styles>
