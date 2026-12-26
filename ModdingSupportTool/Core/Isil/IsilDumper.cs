@@ -17,7 +17,7 @@ public sealed record IsilDumpResult(
 
 public static class IsilDumper
 {
-    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(60); // 큰 게임을 HDD에 풀면 파일 수만 개를 쓰느라 오래 걸린다
 
     public static async Task<IsilDumpResult> RunDumpAsync(
         string gamePath,

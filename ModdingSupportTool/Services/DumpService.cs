@@ -124,7 +124,7 @@ public class DumpService
             .Where(t => t.Length > 0)
             .ToArray();
 
-    private static readonly TimeSpan ExternalProcessTimeout = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan ExternalProcessTimeout = TimeSpan.FromMinutes(60); // 큰 게임을 HDD에 풀면 오래 걸린다
 
     internal static bool IsPlainFileName(string name)
     {
