@@ -94,7 +94,9 @@ public sealed partial class BuiltinSignatureDumper
         for (int i = 0; i < infos.Count; i++)
         {
             var info = infos[i];
-            string nsPath = info.Namespace.Length == 0 ? "Global" : info.Namespace.Replace('.', Path.DirectorySeparatorChar);
+            string nsPath = info.Namespace.Length == 0
+                ? "Global"
+                : string.Join(Path.DirectorySeparatorChar.ToString(), info.Namespace.Split('.').Select(SanitizeFileName));
             string targetDir = Path.Combine(decompileDir, nsPath);
 
             string safeFileName = SanitizeFileName(info.FileStem);
@@ -180,13 +182,15 @@ public sealed partial class BuiltinSignatureDumper
             sb.Append(InvalidFileNameChars.Contains(c) ? '_' : c);
         }
         string cleaned = sb.ToString().TrimEnd('.', ' ');
-        if (cleaned.Length == 0 || cleaned is "." or "..") return "Type";
+        if (cleaned.Length == 0 || cleaned == "." || cleaned == "..") return "Type";
         int dot = cleaned.IndexOf('.');
-        string stem = (dot >= 0 ? cleaned[..dot] : cleaned).TrimEnd('.', ' ');
+        string stem = (dot >= 0 ? cleaned.Substring(0, dot) : cleaned).TrimEnd('.', ' ');
         if (stem.Equals("CON", StringComparison.OrdinalIgnoreCase) ||
             stem.Equals("PRN", StringComparison.OrdinalIgnoreCase) ||
             stem.Equals("AUX", StringComparison.OrdinalIgnoreCase) ||
             stem.Equals("NUL", StringComparison.OrdinalIgnoreCase) ||
+            stem.Equals("CONIN$", StringComparison.OrdinalIgnoreCase) ||
+            stem.Equals("CONOUT$", StringComparison.OrdinalIgnoreCase) ||
             (stem.Length == 4 &&
              (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase) ||
               stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) &&

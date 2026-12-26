@@ -191,9 +191,15 @@ public static partial class AgentInstaller
             // 예전 버전에서 사라진 파일이 남지 않도록 이 도구가 설치한 스킬 폴더는 지우고 다시 쓴다.
             if (Directory.Exists(target)) Directory.Delete(target, recursive: true);
 
+            string rootFull = Path.GetFullPath(skillsRoot) + Path.DirectorySeparatorChar;
             foreach (var (relative, content) in skillFiles)
             {
-                string path = Path.Combine(skillsRoot, ToLocalPath(relative["skills/".Length..]));
+                if (!IsSafeRelativeSkillPath(relative)) throw new IOException($"안전하지 않은 스킬 경로입니다: {relative}");
+                string path = Path.GetFullPath(Path.Combine(skillsRoot, ToLocalPath(relative["skills/".Length..])));
+                if (!path.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new IOException($"스킬 경로가 대상 폴더를 벗어납니다: {relative}");
+                }
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 File.WriteAllBytes(path, content);
             }

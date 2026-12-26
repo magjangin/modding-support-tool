@@ -3,13 +3,16 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using ModdingSupportTool.Core;
+using ModdingSupportTool.Core.Detection;
 
 namespace ModdingSupportTool.Agent;
 
@@ -17,13 +20,189 @@ public static partial class AgentInstaller
 {
     // ───────────────────────────── 스킬 파일 출처 ─────────────────────────────
 
+    private const int MaxRedirects = 5;
+    private const int MaxRemoteFileBytes = 5 * 1024 * 1024;
+
     private static readonly HttpClient SharedHttpClient = CreateHttpClient();
 
     private static HttpClient CreateHttpClient()
     {
-        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        var handler = new SocketsHttpHandler
+        {
+            // 리다이렉트 대상이 사설 IP·내부망으로 우회하지 못하도록 직접 따라가며 매 홉을 검증한다.
+            AllowAutoRedirect = false,
+            ConnectTimeout = TimeSpan.FromSeconds(10)
+        };
+        var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd($"ModdingSupportTool/{AppPaths.Version}");
         return client;
+    }
+
+    internal static async Task ValidateRemoteUriAsync(Uri uri, CancellationToken ct)
+    {
+        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+        {
+            throw new HttpRequestException($"허용되지 않는 URL 스킴입니다: {uri.Scheme}");
+        }
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+        {
+            throw new HttpRequestException("자격 증명(user:pass@)이 포함된 URL은 허용하지 않습니다.");
+        }
+
+        string host = uri.DnsSafeHost.TrimEnd('.');
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            throw new HttpRequestException("호스트가 비어 있는 URL입니다.");
+        }
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".local", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new HttpRequestException($"로컬 호스트 URL은 허용하지 않습니다: {host}");
+        }
+
+        if (IPAddress.TryParse(host, out var literalIp))
+        {
+            if (IsBlockedIpAddress(literalIp))
+            {
+                throw new HttpRequestException($"내부·예약 IP 주소는 허용하지 않습니다: {literalIp}");
+            }
+            return;
+        }
+
+        IPAddress[] addresses;
+        try
+        {
+            addresses = await Dns.GetHostAddressesAsync(host, ct);
+        }
+        catch (SocketException ex)
+        {
+            throw new HttpRequestException($"호스트 주소를 확인할 수 없습니다: {host} ({ex.Message})", ex);
+        }
+
+        if (addresses.Length == 0)
+        {
+            throw new HttpRequestException($"호스트 주소가 비어 있습니다: {host}");
+        }
+        foreach (var addr in addresses)
+        {
+            if (IsBlockedIpAddress(addr))
+            {
+                throw new HttpRequestException($"내부·예약 IP로 해석되는 호스트는 허용하지 않습니다: {host} ({addr})");
+            }
+        }
+    }
+
+    internal static bool IsBlockedIpAddress(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+
+        if (IPAddress.IsLoopback(address)) return true;
+        if (address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any) ||
+            address.Equals(IPAddress.Broadcast) || address.Equals(IPAddress.None)) return true;
+
+        byte[] bytes = address.GetAddressBytes();
+        if (address.AddressFamily == AddressFamily.InterNetwork && bytes.Length == 4)
+        {
+            return bytes[0] switch
+            {
+                0 => true,                                           // 0.0.0.0/8
+                10 => true,                                          // 10.0.0.0/8 (사설)
+                100 when bytes[1] is >= 64 and <= 127 => true,       // 100.64.0.0/10 (CGNAT)
+                127 => true,                                         // 127.0.0.0/8 (루프백)
+                169 when bytes[1] == 254 => true,                    // 169.254.0.0/16 (링크 로컬/메타데이터)
+                172 when bytes[1] is >= 16 and <= 31 => true,        // 172.16.0.0/12 (사설)
+                192 when bytes[1] == 0 && bytes[2] == 0 => true,     // 192.0.0.0/24
+                192 when bytes[1] == 168 => true,                    // 192.168.0.0/16 (사설)
+                >= 224 => true,                                      // 멀티캐스트·예약
+                _ => false
+            };
+        }
+
+        if (address.AddressFamily == AddressFamily.InterNetworkV6 && bytes.Length == 16)
+        {
+            if (address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast || address.IsIPv6Teredo)
+                return true;
+            // fc00::/7 (Unique Local Address)
+            if ((bytes[0] & 0xFE) == 0xFC) return true;
+            // :: (미지정)
+            if (bytes.All(b => b == 0)) return true;
+            return false;
+        }
+
+        return true;
+    }
+
+    private static async Task<byte[]> DownloadBytesSafelyAsync(string url, CancellationToken ct)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var current))
+        {
+            throw new HttpRequestException($"잘못된 URL입니다: {url}");
+        }
+
+        for (int hop = 0; hop <= MaxRedirects; hop++)
+        {
+            await ValidateRemoteUriAsync(current, ct);
+            using var response = await SharedHttpClient.GetAsync(current, HttpCompletionOption.ResponseHeadersRead, ct);
+            int code = (int)response.StatusCode;
+            if (code is 301 or 302 or 303 or 307 or 308)
+            {
+                if (hop == MaxRedirects)
+                {
+                    throw new HttpRequestException($"리다이렉트 횟수({MaxRedirects}회)를 초과했습니다: {url}");
+                }
+                var location = response.Headers.Location
+                    ?? throw new HttpRequestException($"Location 헤더가 없는 리다이렉트 응답({code})입니다: {current}");
+                current = location.IsAbsoluteUri ? location : new Uri(current, location);
+                continue;
+            }
+
+            response.EnsureSuccessStatusCode();
+            if (response.Content.Headers.ContentLength is > MaxRemoteFileBytes)
+            {
+                throw new HttpRequestException($"스킬 파일 크기가 허용 한도({MaxRemoteFileBytes / (1024 * 1024)} MiB)를 초과했습니다: {current}");
+            }
+
+            await using var stream = await response.Content.ReadAsStreamAsync(ct);
+            using var ms = new MemoryStream();
+            var buffer = new byte[16384];
+            int total = 0;
+            int read;
+            while ((read = await stream.ReadAsync(buffer, ct)) > 0)
+            {
+                total += read;
+                if (total > MaxRemoteFileBytes)
+                {
+                    throw new HttpRequestException($"스킬 파일 크기가 허용 한도({MaxRemoteFileBytes / (1024 * 1024)} MiB)를 초과했습니다: {current}");
+                }
+                ms.Write(buffer, 0, read);
+            }
+            return ms.ToArray();
+        }
+
+        throw new HttpRequestException($"리다이렉트 횟수({MaxRedirects}회)를 초과했습니다: {url}");
+    }
+
+    internal static bool IsSafeRelativeSkillPath(string relative)
+    {
+        if (string.IsNullOrWhiteSpace(relative) || relative.StartsWith('/') || relative.Contains('\\') || relative.Contains(':'))
+            return false;
+
+        var segments = relative.Split('/');
+        if (segments.Length < 3 || !segments[0].Equals("skills", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var invalid = Path.GetInvalidFileNameChars();
+        for (int i = 1; i < segments.Length; i++)
+        {
+            string seg = segments[i];
+            if (seg.Length == 0 || seg is "." or ".." || seg.EndsWith('.') || seg.EndsWith(' ')) return false;
+            if (seg.IndexOfAny(invalid) >= 0) return false;
+            int dot = seg.IndexOf('.');
+            string stem = (dot >= 0 ? seg[..dot] : seg).TrimEnd('.', ' ');
+            if (GameLocator.IsReservedWindowsName(stem)) return false;
+        }
+        return true;
     }
 
     /// <summary>key: "skills/&lt;스킬&gt;/..." 상대 경로(슬래시 구분)</summary>
@@ -53,7 +232,7 @@ public static partial class AgentInstaller
             foreach (var relative in embedded.Select(e => e.Relative))
             {
                 string url = baseUrl + "/" + string.Join("/", relative.Split('/').Select(Uri.EscapeDataString));
-                files[relative] = await SharedHttpClient.GetByteArrayAsync(url, ct);
+                files[relative] = await DownloadBytesSafelyAsync(url, ct);
                 log($"  다운로드: {url}");
             }
             return files;
@@ -69,6 +248,7 @@ public static partial class AgentInstaller
             string relative = "skills/" + Path.GetRelativePath(skillsDir, file).Replace('\\', '/');
             // skills 폴더 바로 아래 파일(README 등)은 스킬이 아니다. 그대로 두면 사용자 스킬 폴더 루트에 파일이 흩어진다.
             if (relative.Count(c => c == '/') < 2) continue;
+            if (!IsSafeRelativeSkillPath(relative)) continue;
             if (relative.EndsWith("/" + MarkerFileName, StringComparison.OrdinalIgnoreCase) || relative.EndsWith("/references/local-install.md", StringComparison.OrdinalIgnoreCase)) continue;
             files[relative] = await File.ReadAllBytesAsync(file, ct);
         }
@@ -240,6 +420,9 @@ public static partial class AgentInstaller
         catch (OperationCanceledException)
         {
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { /* 이미 종료됨 */ }
+            // 취소된 읽기 태스크가 미관찰 예외로 남지 않게 완료만 관찰한다.
+            _ = stdout.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            _ = stderr.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
             return (-1, ct.IsCancellationRequested ? "작업이 취소되었습니다" : "시간 초과");
         }
         return (process.ExitCode, stdout.Result + stderr.Result);

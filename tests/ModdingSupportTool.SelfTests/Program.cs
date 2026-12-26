@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using ModdingSupportTool.Agent;
@@ -34,7 +35,9 @@ internal static class Program
             IsilLocatorTests(Path.Combine(scratch, "isil"));
             ReferenceIndexTests(Path.Combine(scratch, "ref"));
             await AgentInstallerTests(Path.Combine(scratch, "agent"));
+            await AgentInstallerSecurityTests();
             await McpServerTests();
+            McpArgumentsTests();
             await McpBatchTests();
             ReferenceManifestTests(Path.Combine(scratch, "manifest"));
             await DumpServiceTests(Path.Combine(scratch, "dump"));
@@ -311,7 +314,94 @@ internal static class Program
             lines2.Add, CancellationToken.None);
         Check("중복 대상은 한 번만", lines2.Count(l => l.Contains("A.dll", StringComparison.OrdinalIgnoreCase) && l.Contains("[건너뜀]")) == 1, string.Join(" | ", lines2));
         Check("경로가 섞인 대상은 건너뜀", lines2.Any(l => l.Contains("파일 이름만")));
-        Check("예약 장치명은 접두사로 회피", GameLocator.ToFolderName("CON") == "_CON" && GameLocator.ToFolderName("lpt1.game") == "_lpt1.game");
+        Check("예약 장치명은 접두사로 회피",
+            GameLocator.ToFolderName("CON") == "_CON" &&
+            GameLocator.ToFolderName("lpt1.game") == "_lpt1.game" &&
+            GameLocator.ToFolderName("CONIN$") == "_CONIN$" &&
+            GameLocator.ToFolderName("conout$.dat") == "_conout$.dat");
         Check("끝 점·공백은 제거", GameLocator.ToFolderName("MyGame. . ") == "MyGame" && GameLocator.ToFolderName("...") == "Game");
+        Check("IsPlainFileName 예약 장치명·끝 점 거부",
+            !DumpService.IsPlainFileName("CON.dll") &&
+            !DumpService.IsPlainFileName("CONIN$.dll") &&
+            !DumpService.IsPlainFileName("CONOUT$") &&
+            !DumpService.IsPlainFileName("foo.dll.") &&
+            !DumpService.IsPlainFileName("foo.dll "));
+    }
+
+    private static async Task AgentInstallerSecurityTests()
+    {
+        Console.WriteLine("[AgentInstaller 보안]");
+        Check("사설·루프백·링크로컬·IPv4-mapped IPv6 차단",
+            AgentInstaller.IsBlockedIpAddress(IPAddress.Loopback) &&
+            AgentInstaller.IsBlockedIpAddress(IPAddress.IPv6Loopback) &&
+            AgentInstaller.IsBlockedIpAddress(IPAddress.Parse("10.0.0.1")) &&
+            AgentInstaller.IsBlockedIpAddress(IPAddress.Parse("172.16.0.1")) &&
+            AgentInstaller.IsBlockedIpAddress(IPAddress.Parse("192.168.1.1")) &&
+            AgentInstaller.IsBlockedIpAddress(IPAddress.Parse("169.254.169.254")) &&
+            AgentInstaller.IsBlockedIpAddress(IPAddress.Parse("100.64.0.1")) &&
+            AgentInstaller.IsBlockedIpAddress(IPAddress.Parse("::ffff:127.0.0.1")) &&
+            AgentInstaller.IsBlockedIpAddress(IPAddress.Parse("fc00::1")) &&
+            AgentInstaller.IsBlockedIpAddress(IPAddress.Parse("fe80::1")));
+        Check("공인 IP는 허용",
+            !AgentInstaller.IsBlockedIpAddress(IPAddress.Parse("93.184.216.34")) &&
+            !AgentInstaller.IsBlockedIpAddress(IPAddress.Parse("2606:2800:220:1:248:1893:25c8:1946")));
+
+        async Task<bool> IsRejected(string url)
+        {
+            try
+            {
+                await AgentInstaller.ValidateRemoteUriAsync(new Uri(url), CancellationToken.None);
+                return false;
+            }
+            catch (HttpRequestException)
+            {
+                return true;
+            }
+        }
+
+        Check("끝 점 localhost·자격증명·file 스킴·사설 IP URL 거부",
+            await IsRejected("https://localhost./skill.md") &&
+            await IsRejected("https://user:pass@example.com/skill.md") &&
+            await IsRejected("file:///C:/Windows/System32/cmd.exe") &&
+            await IsRejected("http://127.0.0.1:8080/skill.md") &&
+            await IsRejected("http://169.254.169.254/latest/meta-data/") &&
+            await IsRejected("http://[::1]/skill.md"));
+
+        Check("상대 스킬 경로 탈출·예약 장치명 거부",
+            AgentInstaller.IsSafeRelativeSkillPath("skills/demo/SKILL.md") &&
+            !AgentInstaller.IsSafeRelativeSkillPath("skills/demo/../../evil.md") &&
+            !AgentInstaller.IsSafeRelativeSkillPath("skills/demo/CON.md") &&
+            !AgentInstaller.IsSafeRelativeSkillPath("skills/demo/CONIN$") &&
+            !AgentInstaller.IsSafeRelativeSkillPath("skills/demo/trailing."));
+    }
+
+    private static void McpArgumentsTests()
+    {
+        Console.WriteLine("[McpArguments]");
+        var args = new McpArguments(new JsonObject
+        {
+            ["nan_str"] = "NaN",
+            ["inf_str"] = "Infinity",
+            ["bad_int"] = "not-a-number",
+            ["ok_int"] = "42",
+            ["num_ok"] = 12.0
+        });
+        Check("비수치·Infinity 문자열은 fallback 반환",
+            args.Int("nan_str", 7) == 7 &&
+            args.Int("inf_str", 7) == 7 &&
+            args.Int("bad_int", 7) == 7 &&
+            args.Int("ok_int", 7) == 42 &&
+            args.Int("num_ok", 7) == 12);
+
+        // JsonValue double NaN/Infinity 방어 확인
+        var infNode = JsonValue.Create(double.PositiveInfinity);
+        var nanNode = JsonValue.Create(double.NaN);
+        var floatArgs = new McpArguments(new JsonObject
+        {
+            ["inf"] = infNode,
+            ["nan"] = nanNode
+        });
+        Check("double Infinity/NaN은 fallback 반환",
+            floatArgs.Int("inf", 9) == 9 && floatArgs.Int("nan", 9) == 9);
     }
 }

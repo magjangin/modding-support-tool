@@ -17,6 +17,8 @@ public sealed record IsilDumpResult(
 
 public static class IsilDumper
 {
+    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(15);
+
     public static async Task<IsilDumpResult> RunDumpAsync(
         string gamePath,
         string? outputDir = null,
@@ -44,7 +46,14 @@ public static class IsilDumper
             outputDir = Path.Combine(effectiveGameRoot, "IsilDump");
         }
 
-        Directory.CreateDirectory(outputDir);
+        try
+        {
+            Directory.CreateDirectory(outputDir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return new IsilDumpResult(false, outputDir, $"출력 폴더를 만들 수 없습니다: {outputDir} ({ex.Message})");
+        }
 
         progress?.Invoke($"[IsilDumper] Cpp2IL 실행 준비: {cpp2ilExe}");
         progress?.Invoke($"[IsilDumper] 대상 게임: {effectiveGameRoot}");
@@ -87,21 +96,27 @@ public static class IsilDumper
             }
         };
 
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(DefaultTimeout);
+
         try
         {
             process.Start();
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
 
-            await process.WaitForExitAsync(ct);
+            await process.WaitForExitAsync(timeoutCts.Token);
             // 비동기 stdout/stderr 콜백이 남은 버퍼를 모두 비울 때까지 대기한다.
             process.WaitForExit();
         }
         catch (OperationCanceledException)
         {
-            try { process.Kill(entireProcessTree: true); }
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
             catch (Exception) { /* 이미 종료됨 */ }
-            return new IsilDumpResult(false, outputDir, "사용자에 의해 Cpp2IL 덤프 작업이 취소되었습니다.");
+            string reason = ct.IsCancellationRequested
+                ? "사용자에 의해 Cpp2IL 덤프 작업이 취소되었습니다."
+                : $"Cpp2IL 덤프 작업이 제한 시간({DefaultTimeout.TotalMinutes:0}분)을 초과해 종료되었습니다.";
+            return new IsilDumpResult(false, outputDir, reason, Elapsed: sw.Elapsed);
         }
         catch (Exception ex)
         {

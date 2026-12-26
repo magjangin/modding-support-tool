@@ -236,8 +236,8 @@ public sealed partial class ClosureInspector
     {
         // Il2CppInterop 이름(Il2Cpp.Foo, Il2CppRhythmGame.Foo, Foo.__c__DisplayClass2_0)도 원래 이름과 맞도록 식별자 밖 문자를 _로 바꿔 비교한다.
         // 제네릭 표기(ListViewerBase<T>, ListViewerBase`1)는 떼고 비교한다. 비교 키도 arity를 뗀 이름이다.
-        string plain = Regex.Replace(query, @"<[^<>]*>|`\d+", "");
-        while (plain != (plain = Regex.Replace(plain, @"<[^<>]*>", ""))) { }
+        string plain = Regex.Replace(query, @"<[^<>]*>|`\d+", "", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        while (plain != (plain = Regex.Replace(plain, @"<[^<>]*>", "", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))) { }
         var variants = new List<string> { query, plain };
         foreach (string q in new[] { query, plain })
         {
@@ -269,8 +269,8 @@ public sealed partial class ClosureInspector
     {
         if (hits.Count < 2) return hits;
         int wantedArity = 0;
-        var tick = Regex.Match(query, @"`(\d+)$");
-        if (tick.Success && int.TryParse(tick.Groups[1].Value, out int arity)) wantedArity = arity;
+        var tick = Regex.Match(query, @"`(\d+)$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        if (tick.Success && int.TryParse(tick.Groups[1].Value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int arity)) wantedArity = arity;
         else
         {
             int open = query.LastIndexOf('<');
@@ -283,7 +283,7 @@ public sealed partial class ClosureInspector
     private static int OwnArity(Type t)
     {
         int tick = t.Name.IndexOf('`');
-        return tick >= 0 && int.TryParse(t.Name[(tick + 1)..], out int n) ? n : 0;
+        return tick >= 0 && int.TryParse(t.Name[(tick + 1)..], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int n) ? n : 0;
     }
 
     private List<Type> MatchTypes(IEnumerable<Assembly> assemblies, List<string> wanted)

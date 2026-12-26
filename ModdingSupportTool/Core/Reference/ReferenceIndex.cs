@@ -42,7 +42,7 @@ public sealed class ReferenceType
     public bool IsCompilerGenerated => Name.Contains('<') || Name.StartsWith("__c", StringComparison.Ordinal) ||
                                        Name.Contains("DisplayClass", StringComparison.Ordinal) || CompilerGeneratedPattern.IsMatch(Name);
 
-    private static readonly Regex CompilerGeneratedPattern = new(@"_d__\d+$", RegexOptions.CultureInvariant);
+    private static readonly Regex CompilerGeneratedPattern = new(@"_d__\d+$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     public string FullName => Namespace.Length > 0 ? Namespace + "." + DisplayName : DisplayName;
     public List<ReferenceMember> Members { get; } = new();
@@ -52,7 +52,7 @@ public sealed class ReferenceMember
 {
     private static readonly Regex CompilerGeneratedMemberPattern = new(
         @"^<|_[bg]__\d+(_\d+)?($|_)|^Method_(Public|Private|Internal|Protected)_(Static_)?.*_PDM_\d+$",
-        RegexOptions.CultureInvariant);
+        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     public required ReferenceType Owner { get; init; }
     public required string Name { get; init; }

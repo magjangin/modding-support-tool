@@ -127,7 +127,19 @@ public sealed partial class ModdingToolkit
             return ToolResult.Fail($"Unity 백엔드를 판별하지 못했습니다: {plan.Detection.Reason}\n{ScopeNotice}");
         }
 
-        string output = string.IsNullOrWhiteSpace(args.OutputDirectory) ? DefaultDumpOutput(plan) : Path.GetFullPath(args.OutputDirectory);
+        string output;
+        if (string.IsNullOrWhiteSpace(args.OutputDirectory))
+        {
+            output = DefaultDumpOutput(plan);
+        }
+        else
+        {
+            try { output = Path.GetFullPath(args.OutputDirectory); }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return ToolResult.Fail($"output_dir 경로 형식이 잘못되었습니다: {args.OutputDirectory} ({ex.Message})");
+            }
+        }
         var tail = new Queue<string>();
         void Log(string line)
         {

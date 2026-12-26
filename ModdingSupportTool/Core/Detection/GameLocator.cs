@@ -125,11 +125,13 @@ public static class GameLocator
         return cleaned;
     }
 
-    private static bool IsReservedWindowsName(string stem) =>
+    internal static bool IsReservedWindowsName(string stem) =>
         stem.Equals("CON", StringComparison.OrdinalIgnoreCase) ||
         stem.Equals("PRN", StringComparison.OrdinalIgnoreCase) ||
         stem.Equals("AUX", StringComparison.OrdinalIgnoreCase) ||
         stem.Equals("NUL", StringComparison.OrdinalIgnoreCase) ||
+        stem.Equals("CONIN$", StringComparison.OrdinalIgnoreCase) ||
+        stem.Equals("CONOUT$", StringComparison.OrdinalIgnoreCase) ||
         (stem.Length == 4 &&
          (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase) ||
           stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) &&

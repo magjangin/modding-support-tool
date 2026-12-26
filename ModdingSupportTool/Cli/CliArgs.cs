@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 namespace ModdingSupportTool.Cli;
@@ -75,7 +76,8 @@ internal sealed class CliArgs
         return null;
     }
 
-    public int GetInt(string name, int fallback) => int.TryParse(Get(name), out var v) ? v : fallback;
+    public int GetInt(string name, int fallback) =>
+        int.TryParse(Get(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : fallback;
 
     public string? Positional(int index) => index < Positionals.Count ? Positionals[index] : null;
 }

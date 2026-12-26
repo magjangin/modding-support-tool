@@ -22,8 +22,10 @@ public sealed partial class ReferenceIndex
             _terms = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             if (query.IndexOfAny(new[] { '*', '?' }) >= 0)
             {
-                string pattern = "^" + Regex.Escape(query).Replace(@"\*", ".*").Replace(@"\?", ".") + "$";
-                _wildcard = new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                // 연속된 와일드카드(**)는 단일 .*로 합쳐 정규식 역추적(ReDoS)을 줄이고 타임아웃을 건다.
+                string collapsed = Regex.Replace(query, @"\*{2,}", "*", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+                string pattern = "^" + Regex.Escape(collapsed).Replace(@"\*", ".*").Replace(@"\?", ".") + "$";
+                _wildcard = new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
             }
         }
 
@@ -32,7 +34,11 @@ public sealed partial class ReferenceIndex
 
         public int Score(string candidate)
         {
-            if (_wildcard != null) return _wildcard.IsMatch(candidate) ? 60 : 0;
+            if (_wildcard != null)
+            {
+                try { return _wildcard.IsMatch(candidate) ? 60 : 0; }
+                catch (RegexMatchTimeoutException) { return 0; }
+            }
 
             if (_terms.Length > 1)
             {

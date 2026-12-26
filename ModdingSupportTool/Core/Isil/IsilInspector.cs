@@ -27,7 +27,8 @@ public static class IsilInspector
     private const string NestedTypeMarker = "_NestedType_";
     private const int MethodListPreview = 30;
     private const int MaxSearchLimit = 500;
-    private static readonly SearchValues<char> WildcardOrDotChars = SearchValues.Create(".*?");
+    private static readonly SearchValues<char> InvalidQuickFileNameChars = SearchValues.Create(
+        Path.GetInvalidFileNameChars().Concat(new[] { '.' }).Distinct().ToArray());
 
     /// <summary>
     /// ISIL 덤프 폴더에서 타입 하나 또는 특정 메서드의 본문(ISIL + Disassembly)을 읽고,
@@ -228,7 +229,7 @@ public static class IsilInspector
     {
         // 0. 흔한 경우(게임 코드의 단순 이름)는 전체 색인 없이 Assembly-CSharp 하위만 본다. CLI처럼 매번 새 프로세스일 때 색인 비용을 아낀다.
         string assemblyCSharp = Path.Combine(isilDir, "Assembly-CSharp");
-        if (!IsilFileIndex.IsCached(isilDir) && Directory.Exists(assemblyCSharp) && cleanType.AsSpan().IndexOfAny(WildcardOrDotChars) < 0)
+        if (!IsilFileIndex.IsCached(isilDir) && Directory.Exists(assemblyCSharp) && cleanType.AsSpan().IndexOfAny(InvalidQuickFileNameChars) < 0)
         {
             string? quick = Directory.EnumerateFiles(assemblyCSharp, cleanType + ".txt", SearchOption.AllDirectories)
                 .OrderBy(p => p.Length)
@@ -418,7 +419,7 @@ public static class IsilInspector
                         bool isRuntimeSymbol = isCallLine && lit.StartsWith("il2cpp_", StringComparison.OrdinalIgnoreCase);
                         if (lit.Length > 0 && !isRuntimeSymbol)
                         {
-                            if (lit.Length > 36) lit = lit[..36] + "…";
+                            if (lit.Length > 36) lit = TextCut.Head(lit, 36) + "…";
                             if (stringSet.Add(lit)) strings.Add(lit);
                         }
                     }
@@ -434,8 +435,8 @@ public static class IsilInspector
         }
     }
 
-    private static readonly Regex IsilCallRegex = new(@"\bCall(?:NoReturn)?\s+(?:[A-Za-z0-9_<>`.\[\]]+\s+)?([A-Za-z_][A-Za-z0-9_<>`]*?(?:\.|::)[A-Za-z0-9_<>`.|]+)", RegexOptions.Compiled);
-    private static readonly Regex IsilStringRegex = new(@"""([^""\r\n]{1,80})""", RegexOptions.Compiled);
+    private static readonly Regex IsilCallRegex = new(@"\bCall(?:NoReturn)?\s+(?:[A-Za-z0-9_<>`.\[\]]+\s+)?([A-Za-z_][A-Za-z0-9_<>`]*?(?:\.|::)[A-Za-z0-9_<>`.|]+)", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex IsilStringRegex = new(@"""([^""\r\n]{1,80})""", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     private static string Truncate(string text, int maxChars, string hint) =>
         maxChars > 0 && text.Length > maxChars ? TextCut.Head(text, maxChars) + $"\n... ({maxChars:N0}자에서 잘림. {hint})" : text;

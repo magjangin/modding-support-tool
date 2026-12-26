@@ -80,7 +80,15 @@ public sealed partial class ModdingToolkit
         {
             if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) continue;
             string? manifestRoot = ReferenceManifest.Load(dir)?.GameRoot;
-            if (manifestRoot != null && string.Equals(Path.GetFullPath(manifestRoot).TrimEnd('\\', '/'), root, StringComparison.OrdinalIgnoreCase)) return dir;
+            if (string.IsNullOrWhiteSpace(manifestRoot)) continue;
+            try
+            {
+                if (string.Equals(Path.GetFullPath(manifestRoot).TrimEnd('\\', '/'), root, StringComparison.OrdinalIgnoreCase)) return dir;
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                // 손상된 reference.json의 경로는 건너뛴다.
+            }
         }
         return null;
     }

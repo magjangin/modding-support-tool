@@ -201,12 +201,13 @@ public static class CliRunner
         };
 
         using var cts = new CancellationTokenSource();
-        Console.CancelKeyPress += (_, e) =>
+        ConsoleCancelEventHandler onCancel = (_, e) =>
         {
             e.Cancel = true;
             cts.Cancel();
             Console.WriteLine("\n[작업 취소 요청됨]");
         };
+        Console.CancelKeyPress += onCancel;
 
         try
         {
@@ -230,6 +231,10 @@ public static class CliRunner
         {
             Console.Error.WriteLine($"\n[오류 발생] {ex.Message}");
             return Failed;
+        }
+        finally
+        {
+            Console.CancelKeyPress -= onCancel;
         }
     }
 

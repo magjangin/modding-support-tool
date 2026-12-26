@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -108,8 +109,8 @@ public sealed class McpArguments
         if (node == null) return fallback;
         return node.GetValueKind() switch
         {
-            JsonValueKind.Number => node.GetValue<double>() is var d && !double.IsNaN(d) ? (int)Math.Clamp(d, int.MinValue, int.MaxValue) : fallback,
-            JsonValueKind.String => int.TryParse(node.GetValue<string>(), out var i) ? i : fallback,
+            JsonValueKind.Number => node.GetValue<double>() is var d && double.IsFinite(d) ? (int)Math.Clamp(d, int.MinValue, int.MaxValue) : fallback,
+            JsonValueKind.String => int.TryParse(node.GetValue<string>(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var i) ? i : fallback,
             _ => fallback
         };
     }

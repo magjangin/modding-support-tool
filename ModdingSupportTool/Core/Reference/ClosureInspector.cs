@@ -76,7 +76,7 @@ public sealed partial class ClosureInspector : IDisposable
         ["System.Int16"] = "short", ["System.UInt16"] = "ushort", ["System.String"] = "string", ["System.Object"] = "object"
     };
 
-    private static readonly Regex InvalidIdentifierChars = new(@"[^A-Za-z0-9_]", RegexOptions.Compiled);
+    private static readonly Regex InvalidIdentifierChars = new(@"[^A-Za-z0-9_]", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     private static readonly object CacheGate = new();
     private static readonly ConcurrentDictionary<string, (DateTime Stamp, ClosureInspector Inspector)> Cache = new(StringComparer.OrdinalIgnoreCase);
@@ -152,7 +152,7 @@ public sealed partial class ClosureInspector : IDisposable
         if (values != null && values.TryGetValue("Token", out var text))
         {
             string hex = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? text[2..] : text;
-            if (int.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out int token)) return token;
+            if (int.TryParse(hex, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out int token)) return token;
         }
         return m.MetadataToken;
     }

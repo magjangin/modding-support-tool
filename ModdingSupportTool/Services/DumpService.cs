@@ -124,11 +124,18 @@ public class DumpService
             .Where(t => t.Length > 0)
             .ToArray();
 
-    internal static bool IsPlainFileName(string name) =>
-        name.Length > 0 &&
-        name != "." && name != ".." &&
-        name.IndexOfAny(new[] { '/', '\\', ':' }) < 0 &&
-        name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
+    private static readonly TimeSpan ExternalProcessTimeout = TimeSpan.FromMinutes(15);
+
+    internal static bool IsPlainFileName(string name)
+    {
+        if (name.Length == 0 || name == "." || name == "..") return false;
+        if (name.EndsWith('.') || name.EndsWith(' ')) return false;
+        if (name.IndexOfAny(new[] { '/', '\\', ':' }) >= 0) return false;
+        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return false;
+        int dot = name.IndexOf('.');
+        string stem = (dot >= 0 ? name[..dot] : name).TrimEnd('.', ' ');
+        return !GameLocator.IsReservedWindowsName(stem);
+    }
 
     public static string GetOutlineDirectory(string outputDirectory)
     {
@@ -416,13 +423,16 @@ public class DumpService
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
 
-            using (ct.Register(() =>
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(ExternalProcessTimeout);
+
+            using (timeoutCts.Token.Register(() =>
             {
                 try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
                 catch { /* 이미 종료됨 */ }
             }))
             {
-                await process.WaitForExitAsync(ct);
+                await process.WaitForExitAsync(timeoutCts.Token);
                 // 비동기 stdout/stderr 콜백이 남은 버퍼를 모두 비울 때까지 대기한다.
                 process.WaitForExit();
             }
@@ -434,6 +444,11 @@ public class DumpService
             }
 
             return true;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            log($"[프로세스 실행 시간 초과] {fileName} ({ExternalProcessTimeout.TotalMinutes:0}분 초과로 종료)");
+            return false;
         }
         catch (OperationCanceledException)
         {

@@ -244,7 +244,7 @@ internal sealed class MonoIlSummarizer
             string s = md.GetUserString(handle);
             if (string.IsNullOrWhiteSpace(s)) return false;
             s = s.Replace("\r", "\\r").Replace("\n", "\\n").Trim();
-            if (s.Length > 40) s = s[..40] + "…";
+            if (s.Length > 40) s = TextCut.Head(s, 40) + "…";
             value = s;
             return true;
         }

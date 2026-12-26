@@ -11,8 +11,17 @@ Test*Dump/
 # Il2CppDumper/Cpp2IL 실험 출력 (게임 파일에서 나온 덤프)
 Il2CppDumperOut/
 
-# dotenv files
+# dotenv files & secrets
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.keystore
+*.credentials
+cookies.json
+secrets.json
 
 # User-specific files
 *.rsuser
