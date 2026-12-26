@@ -117,7 +117,21 @@ public static class GameLocator
     public static string ToFolderName(string name)
     {
         var invalid = Path.GetInvalidFileNameChars();
-        var cleaned = new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray()).Trim();
-        return cleaned.Length > 0 ? cleaned : "Game";
+        var cleaned = new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray()).Trim().TrimEnd('.', ' ');
+        if (cleaned.Length == 0 || cleaned is "." or "..") return "Game";
+        int dot = cleaned.IndexOf('.');
+        string stem = (dot >= 0 ? cleaned[..dot] : cleaned).TrimEnd('.', ' ');
+        if (IsReservedWindowsName(stem)) return "_" + cleaned;
+        return cleaned;
     }
+
+    private static bool IsReservedWindowsName(string stem) =>
+        stem.Equals("CON", StringComparison.OrdinalIgnoreCase) ||
+        stem.Equals("PRN", StringComparison.OrdinalIgnoreCase) ||
+        stem.Equals("AUX", StringComparison.OrdinalIgnoreCase) ||
+        stem.Equals("NUL", StringComparison.OrdinalIgnoreCase) ||
+        (stem.Length == 4 &&
+         (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase) ||
+          stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) &&
+         stem[3] is >= '1' and <= '9');
 }

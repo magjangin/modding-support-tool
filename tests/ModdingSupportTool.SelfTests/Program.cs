@@ -311,5 +311,7 @@ internal static class Program
             lines2.Add, CancellationToken.None);
         Check("중복 대상은 한 번만", lines2.Count(l => l.Contains("A.dll", StringComparison.OrdinalIgnoreCase) && l.Contains("[건너뜀]")) == 1, string.Join(" | ", lines2));
         Check("경로가 섞인 대상은 건너뜀", lines2.Any(l => l.Contains("파일 이름만")));
+        Check("예약 장치명은 접두사로 회피", GameLocator.ToFolderName("CON") == "_CON" && GameLocator.ToFolderName("lpt1.game") == "_lpt1.game");
+        Check("끝 점·공백은 제거", GameLocator.ToFolderName("MyGame. . ") == "MyGame" && GameLocator.ToFolderName("...") == "Game");
     }
 }

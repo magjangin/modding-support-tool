@@ -179,6 +179,21 @@ public sealed partial class BuiltinSignatureDumper
         {
             sb.Append(InvalidFileNameChars.Contains(c) ? '_' : c);
         }
-        return sb.ToString();
+        string cleaned = sb.ToString().TrimEnd('.', ' ');
+        if (cleaned.Length == 0 || cleaned is "." or "..") return "Type";
+        int dot = cleaned.IndexOf('.');
+        string stem = (dot >= 0 ? cleaned[..dot] : cleaned).TrimEnd('.', ' ');
+        if (stem.Equals("CON", StringComparison.OrdinalIgnoreCase) ||
+            stem.Equals("PRN", StringComparison.OrdinalIgnoreCase) ||
+            stem.Equals("AUX", StringComparison.OrdinalIgnoreCase) ||
+            stem.Equals("NUL", StringComparison.OrdinalIgnoreCase) ||
+            (stem.Length == 4 &&
+             (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase) ||
+              stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) &&
+             stem[3] >= '1' && stem[3] <= '9'))
+        {
+            return "_" + cleaned;
+        }
+        return cleaned;
     }
 }
