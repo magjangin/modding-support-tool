@@ -26,6 +26,25 @@ public sealed class McpTool
     public bool Destructive { get; init; }
     public required Func<McpArguments, McpCallContext, Task<ToolResult>> Handler { get; init; }
 
+    /// <summary>
+    /// 정의에 없는 인자 이름이나 고를 수 없는 값이면 알릴 문구, 없으면 null.
+    /// 조용히 무시하면 reference_dir를 잘못 적었을 때 마지막 덤프(다른 게임일 수 있다)의 시그니처를 답하게 된다.
+    /// </summary>
+    public string? FindArgumentError(JsonObject arguments)
+    {
+        foreach (var (name, value) in arguments)
+        {
+            var property = Properties.FirstOrDefault(p => p.Name == name);
+            if (property == null)
+                return $"알 수 없는 인자입니다: {name} (쓸 수 있는 인자: {string.Join(", ", Properties.Select(p => p.Name))})";
+            if (property.Enum == null || value == null) continue;
+            string text = value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>().Trim() : value.ToJsonString();
+            if (text.Length > 0 && !property.Enum.Contains(text, StringComparer.OrdinalIgnoreCase))
+                return $"{name} 인자는 {string.Join(", ", property.Enum)} 가운데 하나여야 합니다.";
+        }
+        return null;
+    }
+
     public JsonObject ToJson()
     {
         var properties = new JsonObject();

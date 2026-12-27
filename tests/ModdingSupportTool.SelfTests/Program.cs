@@ -261,6 +261,15 @@ internal static class Program
 
     private static async Task McpBatchTests()
     {
+        var wrong = await RunMcpAsync(
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_reference","arguments":{"query":"a","referenceDir":"C:/x"}}}""",
+            """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_reference","arguments":{"query":"a","kind":"classes"}}}""",
+            """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_reference","arguments":{"query":"a","kind":"Type","namespace":null,"reference_dir":"C:/none"}}}""");
+        string Text(int id) => wrong.First(n => n["id"]?.GetValue<int>() == id)["result"]!["content"]![0]!["text"]!.GetValue<string>();
+        Check("모르는 인자는 무시하지 않고 알림", Text(1).Contains("referenceDir") && Text(1).Contains("reference_dir"), Text(1));
+        Check("고를 수 없는 값은 거절", Text(2).Contains("kind") && Text(2).Contains("member"), Text(2));
+        Check("대소문자·null은 그대로 받음", Text(3).Contains("C:/none"), Text(3));
+
         Console.WriteLine("[McpServer 배치]");
         var empty = await RunMcpAsync("[]");
         Check("빈 배치는 -32600 한 개", empty.Count == 1 && empty[0]["error"]?["code"]?.GetValue<int>() == -32600, $"{empty.Count}개");
