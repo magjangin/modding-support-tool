@@ -240,7 +240,9 @@ public sealed class McpServer : IDisposable
             ToolResult result;
             try
             {
-                result = await tool.Handler(new McpArguments(arguments), context);
+                result = tool.FindArgumentError(arguments) is { } error
+                    ? ToolResult.Fail($"{tool.Name}: {error}")
+                    : await tool.Handler(new McpArguments(arguments), context);
             }
             catch (OperationCanceledException)
             {

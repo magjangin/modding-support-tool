@@ -46,5 +46,6 @@
   - `search-isil` 검색 시 공백으로 구분된 여러 단어(예: `call StageBattleComponent`)에 대해 가장 희귀한 핵심 단어로 1차 바이트 필터링 후 라인 단위 전체 토큰 AND 매칭을 수행하도록 개선.
 - **GUI Cpp2IL ISIL 덤프 연동**:
   - CLI/MCP에만 있던 ISIL 덤프 트리거를 GUI의 실행 제어 영역에 버튼으로 정식 탑재하여 원클릭 ISIL 디스어셈블리 덤프 지원.
+- **모르는 인자를 무시하지 말 것 (v0.1.9)**: `reference_dir`를 `referenceDir`로 적으면 예전에는 조용히 무시하고 마지막 덤프 폴더를 검색해, 다른 게임의 시그니처를 답할 수 있었다. `McpTool.FindArgumentError`가 정의에 없는 이름과 `enum`에 없는 값을 실행 전에 거절한다.
 - **`publish.bat` 락 회피 배포**:
   - 백그라운드 MCP 프로세스가 활성 상태일 때도 `move /y`와 `ModdingSupportTool.old.exe` 교체 기법으로 에디터 재시작 없이 무중단 배포 지원.
