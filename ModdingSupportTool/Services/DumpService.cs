@@ -433,8 +433,8 @@ public class DumpService
             }))
             {
                 await process.WaitForExitAsync(timeoutCts.Token);
-                // 비동기 stdout/stderr 콜백이 남은 버퍼를 모두 비울 때까지 대기한다.
-                process.WaitForExit();
+                // 비동기 stdout/stderr 콜백이 남은 버퍼를 모두 비울 때까지 백그라운드에서 제한 시간 내 대기한다.
+                await Task.Run(() => { try { process.WaitForExit(5000); } catch { } });
             }
 
             if (process.ExitCode != 0)

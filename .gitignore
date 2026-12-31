@@ -5,6 +5,7 @@
 
 # Modding Support Tool Output
 Publish/
+*.old
 Decompiled/
 Decompiled_*/
 Test*Dump/
