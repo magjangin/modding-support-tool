@@ -113,6 +113,7 @@ public static class IsilDumper
         {
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
             catch (Exception) { /* 이미 종료됨 */ }
+            await Task.Run(() => { try { process.WaitForExit(3000); } catch { } });
             string reason = ct.IsCancellationRequested
                 ? "사용자에 의해 Cpp2IL 덤프 작업이 취소되었습니다."
                 : $"Cpp2IL 덤프 작업이 제한 시간({DefaultTimeout.TotalMinutes:0}분)을 초과해 종료되었습니다.";

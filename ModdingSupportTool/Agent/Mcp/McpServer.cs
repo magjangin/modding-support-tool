@@ -38,6 +38,7 @@ public sealed class McpServer : IDisposable
     private readonly IReadOnlyList<McpTool> _tools;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _inflight = new();
+    private volatile bool _disposed;
 
     public McpServer(Stream input, Stream output, TextWriter log, ModdingToolkit toolkit)
     {
@@ -51,7 +52,7 @@ public sealed class McpServer : IDisposable
 
     public async Task<int> RunAsync(CancellationToken ct = default)
     {
-        _log.WriteLine($"[mcp] {AppPaths.McpServerName} {AppPaths.Version} 시작 (stdio)");
+        SafeLog($"[mcp] {AppPaths.McpServerName} {AppPaths.Version} 시작 (stdio)");
         using var reader = new StreamReader(_input, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: true, leaveOpen: true);
         var pending = new List<Task>();
 
@@ -73,13 +74,23 @@ public sealed class McpServer : IDisposable
         {
             // 정상 종료 요청
         }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+            // 파이프가 닫혔거나 종료됨
+        }
 
         if (pending.Count > 0)
         {
             await Task.WhenAll(pending);
         }
-        _log.WriteLine("[mcp] 종료");
+        SafeLog("[mcp] 종료");
         return 0;
+    }
+
+    private void SafeLog(string message)
+    {
+        try { _log.WriteLine(message); }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException) { }
     }
 
     private async Task HandleLineSafeAsync(string line, CancellationToken ct)
@@ -90,7 +101,7 @@ public sealed class McpServer : IDisposable
         }
         catch (Exception ex)
         {
-            _log.WriteLine($"[mcp:ERR] 요청 처리 중 예외: {ex.Message}");
+            SafeLog($"[mcp:ERR] 요청 처리 중 예외: {ex.Message}");
         }
     }
 
@@ -193,7 +204,7 @@ public sealed class McpServer : IDisposable
         }
         catch (Exception ex)
         {
-            _log.WriteLine($"[mcp] {method} 처리 중 오류: {ex}");
+            SafeLog($"[mcp] {method} 처리 중 오류: {ex}");
             if (!isNotification) await SendAsync(ErrorResponse(id, -32603, ex.Message));
         }
     }
@@ -264,7 +275,7 @@ public sealed class McpServer : IDisposable
                 progress?.Complete();
             }
 
-            _log.WriteLine($"[mcp] {tool.Name} {(result.IsError ? "실패" : "완료")} ({watch.ElapsedMilliseconds}ms)");
+            SafeLog($"[mcp] {tool.Name} {(result.IsError ? "실패" : "완료")} ({watch.ElapsedMilliseconds}ms)");
             return new JsonObject
             {
                 ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = result.Text }),
@@ -343,16 +354,28 @@ public sealed class McpServer : IDisposable
 
     private async Task SendAsync(JsonObject message)
     {
+        if (_disposed) return;
         byte[] bytes = Encoding.UTF8.GetBytes(message.ToJsonString(JsonOptions) + "\n");
-        await _writeLock.WaitAsync();
+        bool locked = false;
         try
         {
+            await _writeLock.WaitAsync();
+            locked = true;
+            if (_disposed) return;
             await _output.WriteAsync(bytes);
             await _output.FlushAsync();
         }
+        catch (Exception ex) when (ex is ObjectDisposedException or IOException)
+        {
+            // 클라이언트 stdout 파이프가 닫혔거나(EPIPE) 서버가 종료 중이다.
+        }
         finally
         {
-            _writeLock.Release();
+            if (locked && !_disposed)
+            {
+                try { _writeLock.Release(); }
+                catch (ObjectDisposedException) { }
+            }
         }
     }
 
@@ -372,6 +395,8 @@ public sealed class McpServer : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _writeLock.Dispose();
     }
 }

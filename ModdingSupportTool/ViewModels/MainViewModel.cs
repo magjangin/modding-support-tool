@@ -46,6 +46,7 @@ public partial class MainViewModel : ViewModelBase, IDisposable
 {
     // 로그 창이 무한히 커지면 TextBox 레이아웃이 느려지므로 마지막 부분만 유지한다.
     private const int MaxLogChars = 200_000;
+    private const int MaxPendingLogLines = 4_000;
 
     private readonly DumpService _dumpService;
     private readonly IFilePickerService _filePickerService;
@@ -54,6 +55,8 @@ public partial class MainViewModel : ViewModelBase, IDisposable
     private readonly StringBuilder _logBuffer = new();
     private readonly DispatcherTimer _logTimer;
 
+    private int _pendingCount;
+    private int _droppedLogLines;
     private CancellationTokenSource? _cts;
     private CancellationTokenSource? _detectCts;
     private Task _detectTask = Task.CompletedTask;
@@ -166,7 +169,7 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         _filePickerService = filePickerService;
         _clipboardService = clipboardService ?? new ClipboardService(GetClipboard);
 
-        _logTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        _logTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         _logTimer.Tick += (_, _) => FlushLog();
         _logTimer.Start();
 
@@ -197,28 +200,24 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         var prev = Interlocked.Exchange(ref _detectCts, cts);
         if (prev != null)
         {
+            // 이전 작업이 아직 토큰을 참조 중일 수 있으므로 여기서는 취소만 하고, 해제는 소유한 finally에 맡긴다.
             try { prev.Cancel(); }
             catch (ObjectDisposedException) { }
-            prev.Dispose();
-        }
-
-        if (_disposed)
-        {
-            cts.Dispose();
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            _lastPlan = null;
-            DetectedBackend = UnityBackend.Unknown;
-            DetectedBackendText = "경로 미입력";
-            DetectionReasonText = string.Empty;
-            return;
         }
 
         try
         {
+            if (_disposed) return;
+
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                _lastPlan = null;
+                DetectedBackend = UnityBackend.Unknown;
+                DetectedBackendText = "경로 미입력";
+                DetectionReasonText = string.Empty;
+                return;
+            }
+
             if (debounce) await Task.Delay(300, cts.Token);
             DetectedBackendText = "판별 중...";
             var plan = await Task.Run(() => DumpService.Plan(path, null, cts.Token), cts.Token);
@@ -240,6 +239,11 @@ public partial class MainViewModel : ViewModelBase, IDisposable
                 DetectedBackendText = "판별 실패";
                 DetectionReasonText = ex.Message;
             }
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _detectCts, null, cts);
+            cts.Dispose();
         }
     }
 
@@ -464,7 +468,8 @@ public partial class MainViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private void ClearLog()
     {
-        while (_pendingLog.TryDequeue(out _)) { }
+        while (_pendingLog.TryDequeue(out _)) { Interlocked.Decrement(ref _pendingCount); }
+        Interlocked.Exchange(ref _droppedLogLines, 0);
         _logBuffer.Clear();
         LogOutput = string.Empty;
     }
@@ -516,12 +521,19 @@ public partial class MainViewModel : ViewModelBase, IDisposable
     {
         IsBusy = true;
         SetStatus("AI 에이전트 연동 설치 중...", StatusKind.Busy);
+        var cts = new CancellationTokenSource();
+        Interlocked.Exchange(ref _cts, cts);
         try
         {
             // 이 PC에서 감지된 에이전트(Claude Code, Antigravity, Gemini CLI)에 스킬 설치 + MCP 등록
-            bool ok = await Task.Run(() => AgentInstaller.InstallAsync(new AgentInstallOptions { UserScope = true, RegisterMcp = true }, AppendLog));
+            bool ok = await Task.Run(() => AgentInstaller.InstallAsync(new AgentInstallOptions { UserScope = true, RegisterMcp = true }, AppendLog, cts.Token), cts.Token);
             SetStatus(ok ? "AI 에이전트 연동 완료 (에이전트 재시작 필요)" : "AI 에이전트 연동 일부 실패 (로그 확인)",
                 ok ? StatusKind.Success : StatusKind.Failure);
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus("작업 취소됨", StatusKind.Idle);
+            AppendLog("[알림] AI 에이전트 연동 설치가 취소되었습니다.");
         }
         catch (Exception ex)
         {
@@ -531,6 +543,8 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         finally
         {
             IsBusy = false;
+            Interlocked.CompareExchange(ref _cts, null, cts);
+            cts.Dispose();
         }
     }
 
@@ -613,36 +627,69 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
-    // 어느 스레드에서 불러도 된다. 실제 화면 반영은 FlushLog가 100ms마다 모아서 한 번에 한다.
-    private void AppendLog(string message) => _pendingLog.Enqueue(message);
+    // 어느 스레드에서 불러도 된다. 실제 화면 반영은 FlushLog가 150ms마다 모아서 한 번에 한다.
+    // 고속 출력으로 큐가 과도하게 쌓이면 오래된 줄을 버려 메모리 급증을 막는다.
+    private void AppendLog(string message)
+    {
+        if (_disposed) return;
+        _pendingLog.Enqueue(message);
+        if (Interlocked.Increment(ref _pendingCount) > MaxPendingLogLines && _pendingLog.TryDequeue(out _))
+        {
+            Interlocked.Decrement(ref _pendingCount);
+            Interlocked.Increment(ref _droppedLogLines);
+        }
+    }
 
     private void FlushLog()
     {
-        if (_pendingLog.IsEmpty) return;
+        if (_disposed || (_pendingLog.IsEmpty && Volatile.Read(ref _droppedLogLines) == 0)) return;
 
-        while (_pendingLog.TryDequeue(out var line))
+        int dropped = Interlocked.Exchange(ref _droppedLogLines, 0);
+        if (dropped > 0)
         {
             if (_logBuffer.Length > 0) _logBuffer.Append('\n');
-            _logBuffer.Append(line);
+            _logBuffer.Append($"[... 고속 출력으로 이전 로그 {dropped:N0}줄 생략됨 ...]");
         }
+
+        int drained = 0;
+        while (_pendingLog.TryDequeue(out var line))
+        {
+            Interlocked.Decrement(ref _pendingCount);
+            if (_logBuffer.Length > 0) _logBuffer.Append('\n');
+            _logBuffer.Append(line);
+            drained++;
+
+            if (_logBuffer.Length > MaxLogChars * 2)
+            {
+                TrimLogBuffer();
+            }
+        }
+
+        if (dropped == 0 && drained == 0) return;
 
         if (_logBuffer.Length > MaxLogChars)
         {
-            int cut = _logBuffer.Length - MaxLogChars;
-            int searchEnd = Math.Min(_logBuffer.Length, cut + 4096);
-            int newlineOffset = -1;
-            for (int i = cut; i < searchEnd; i++)
-            {
-                if (_logBuffer[i] == '\n')
-                {
-                    newlineOffset = i;
-                    break;
-                }
-            }
-            _logBuffer.Remove(0, newlineOffset >= 0 ? newlineOffset + 1 : cut);
+            TrimLogBuffer();
         }
 
         LogOutput = _logBuffer.ToString();
+    }
+
+    private void TrimLogBuffer()
+    {
+        int cut = _logBuffer.Length - MaxLogChars;
+        if (cut <= 0) return;
+        int searchEnd = Math.Min(_logBuffer.Length, cut + 4096);
+        int newlineOffset = -1;
+        for (int i = cut; i < searchEnd; i++)
+        {
+            if (_logBuffer[i] == '\n')
+            {
+                newlineOffset = i;
+                break;
+            }
+        }
+        _logBuffer.Remove(0, newlineOffset >= 0 ? newlineOffset + 1 : cut);
     }
 
     public void Dispose()
@@ -652,20 +699,20 @@ public partial class MainViewModel : ViewModelBase, IDisposable
 
         _logTimer.Stop();
 
-        var detectCts = Interlocked.Exchange(ref _detectCts, null);
+        // 진행 중인 작업이 아직 CTS.Token을 참조 중일 수 있으므로 여기서는 취소만 요청한다.
+        // CTS 해제는 각 작업의 finally 블록이 안전하게 수행한다.
+        var detectCts = Volatile.Read(ref _detectCts);
         if (detectCts != null)
         {
             try { detectCts.Cancel(); }
             catch (ObjectDisposedException) { }
-            detectCts.Dispose();
         }
 
-        var dumpCts = Interlocked.Exchange(ref _cts, null);
+        var dumpCts = Volatile.Read(ref _cts);
         if (dumpCts != null)
         {
             try { dumpCts.Cancel(); }
             catch (ObjectDisposedException) { }
-            dumpCts.Dispose();
         }
     }
 }

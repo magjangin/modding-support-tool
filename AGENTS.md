@@ -11,7 +11,8 @@ MelonLoader 모드(DLL) 작성용 C# 레퍼런스 생성기(Unity Mono / Il2Cpp)
    - Cpp2IL 덤프의 시간 제한은 60분이다. 15분이던 때는 큰 Il2Cpp 게임이나 느린 하드에서 정상 작업이 끊길 수 있었다(2026-12-26).
 3. **Interop 이름 확인 우선순위**: ① `Il2CppAssemblies` 토큰 매핑(`InteropTokenMap`) ② 같은 게임(`reference.json`의 `GameRoot` 일치) 레퍼런스 ③ 규칙 추정(`⚠ 추정`). 다른 게임 덤프로 교차 확인 금지.
 4. **ISIL 판정·탐색 규칙**: `IsilLocator`는 `Assembly-CSharp` 폴더 내 `.txt` 존재로 ISIL을 우선 판정하고, 그 폴더가 없을 때의 보조 판정(루트·하위 폴더 `.txt`)은 게임 루트(`GameLocator.IsGameRoot`)에서는 쓰지 않으며, `IsilDumper`는 출력 폴더가 아니라 `Cpp2IL` 종료 코드로 성공을 판정한다.
-5. **결정적 검색·비동기 MCP**: `search-isil`은 PLINQ `AsOrdered().Take(limit+1)`로 결과를 고정하고, `McpServer.RunAsync`는 줄마다 `Task.Run(HandleLineAsync)`로 읽기 루프 차단을 막는다. 외부 프로세스(`IsilDumper`, `DumpService`)의 종료 후 파이프 드레인은 UI 스레드 동기 대기를 피하도록 `Task.Run(() => process.WaitForExit(5000))`로 수행한다(2026-12-31).
+5. **결정적 검색·비동기 MCP**: `search-isil`은 PLINQ `AsOrdered().Take(limit+1)`로 결과를 고정하고, `McpServer.RunAsync`는 줄마다 `Task.Run(HandleLineAsync)`로 읽기 루프 차단을 막는다. 외부 프로세스(`IsilDumper`, `DumpService`)의 종료 후 파이프 드레인은 UI 스레드 동기 대기를 피하도록 `Task.Run(() => process.WaitForExit(5000))`로 수행하며, 취소·타임아웃 `Kill` 뒤에도 백그라운드에서 `WaitForExit(3000)`으로 핸들을 정리한다(2026-12-31).
+   - `MainViewModel`의 로그 큐는 `MaxPendingLogLines=4,000`·`150ms` 스로틀로 대량 출력 시 메모리·`TextBox` 재레이아웃 지연을 제한하고, `MainWindow`의 자동 스크롤은 `_scrollPending`으로 병합한다. `Dispose()`는 진행 중 `CancellationTokenSource`를 취소만 하고 해제는 소유 작업의 `finally`에 맡긴다. `McpServer`는 `stdout`/`stderr`의 `IOException`·`ObjectDisposedException`(EPIPE)을 삼켜 정상 종료한다.
 6. **GitHub 릴리스 에셋 규칙**: 빌드된 `.dll` 파일 자체를 개별 에셋으로 첨부하며 zip으로 묶지 않는다(2026-12-01).
 
 ## 빌드·배포·연동 명령

@@ -447,11 +447,13 @@ public class DumpService
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
+            await Task.Run(() => { try { process.WaitForExit(3000); } catch { } });
             log($"[프로세스 실행 시간 초과] {fileName} ({ExternalProcessTimeout.TotalMinutes:0}분 초과로 종료)");
             return false;
         }
         catch (OperationCanceledException)
         {
+            await Task.Run(() => { try { process.WaitForExit(3000); } catch { } });
             log("[작업이 사용자에 의해 취소되었습니다.]");
             throw;
         }

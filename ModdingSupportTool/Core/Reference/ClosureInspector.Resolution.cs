@@ -232,12 +232,16 @@ public sealed partial class ClosureInspector
         return "코루틴/이터레이터 상태 머신";
     }
 
+    private static readonly Regex GenericOrArityRegex = new(@"<[^<>]*>|`\d+", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex GenericSegmentRegex = new(@"<[^<>]*>", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex AritySuffixRegex = new(@"`(\d+)$", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
     private List<Type> FindTypes(string query, string? assemblyName)
     {
         // Il2CppInterop 이름(Il2Cpp.Foo, Il2CppRhythmGame.Foo, Foo.__c__DisplayClass2_0)도 원래 이름과 맞도록 식별자 밖 문자를 _로 바꿔 비교한다.
         // 제네릭 표기(ListViewerBase<T>, ListViewerBase`1)는 떼고 비교한다. 비교 키도 arity를 뗀 이름이다.
-        string plain = Regex.Replace(query, @"<[^<>]*>|`\d+", "", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-        while (plain != (plain = Regex.Replace(plain, @"<[^<>]*>", "", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))) { }
+        string plain = GenericOrArityRegex.Replace(query, "");
+        while (plain != (plain = GenericSegmentRegex.Replace(plain, ""))) { }
         var variants = new List<string> { query, plain };
         foreach (string q in new[] { query, plain })
         {
@@ -269,7 +273,7 @@ public sealed partial class ClosureInspector
     {
         if (hits.Count < 2) return hits;
         int wantedArity = 0;
-        var tick = Regex.Match(query, @"`(\d+)$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        var tick = AritySuffixRegex.Match(query);
         if (tick.Success && int.TryParse(tick.Groups[1].Value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int arity)) wantedArity = arity;
         else
         {

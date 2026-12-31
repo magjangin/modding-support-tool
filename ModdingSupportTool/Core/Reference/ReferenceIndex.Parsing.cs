@@ -12,6 +12,8 @@ public sealed partial class ReferenceIndex
 {
     private sealed class QueryMatcher
     {
+        private static readonly Regex CollapseWildcardsRegex = new(@"\*{2,}", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+
         private readonly string _query;
         private readonly string[] _terms;
         private readonly Regex? _wildcard;
@@ -23,7 +25,7 @@ public sealed partial class ReferenceIndex
             if (query.IndexOfAny(new[] { '*', '?' }) >= 0)
             {
                 // 연속된 와일드카드(**)는 단일 .*로 합쳐 정규식 역추적(ReDoS)을 줄이고 타임아웃을 건다.
-                string collapsed = Regex.Replace(query, @"\*{2,}", "*", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+                string collapsed = CollapseWildcardsRegex.Replace(query, "*");
                 string pattern = "^" + Regex.Escape(collapsed).Replace(@"\*", ".*").Replace(@"\?", ".") + "$";
                 _wildcard = new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
             }

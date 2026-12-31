@@ -12,6 +12,7 @@ public partial class MainWindow : Window
 {
     private MainViewModel? _viewModel;
     private bool _isClosed;
+    private bool _scrollPending;
 
     public MainWindow()
     {
@@ -58,6 +59,7 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _isClosed = true;
+        _scrollPending = false;
         if (_viewModel != null)
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
@@ -72,14 +74,16 @@ public partial class MainWindow : Window
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (_isClosed || e.PropertyName != nameof(MainViewModel.LogOutput)) return;
+        if (_isClosed || _scrollPending || e.PropertyName != nameof(MainViewModel.LogOutput)) return;
 
         // 새 텍스트가 붙기 전 위치로 판단한다. 사용자가 위로 올려 앞부분을 읽는 중이면 끌어내리지 않는다.
         bool following = IsScrolledToEnd();
         if (!following) return;
 
+        _scrollPending = true;
         Dispatcher.UIThread.Post(() =>
         {
+            _scrollPending = false;
             if (!_isClosed) LogScroll.ScrollToEnd();
         }, DispatcherPriority.Background);
     }
