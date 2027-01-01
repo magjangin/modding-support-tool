@@ -185,19 +185,13 @@ public sealed partial class BuiltinSignatureDumper
         if (cleaned.Length == 0 || cleaned == "." || cleaned == "..") return "Type";
         int dot = cleaned.IndexOf('.');
         string stem = (dot >= 0 ? cleaned.Substring(0, dot) : cleaned).TrimEnd('.', ' ');
-        if (stem.Equals("CON", StringComparison.OrdinalIgnoreCase) ||
-            stem.Equals("PRN", StringComparison.OrdinalIgnoreCase) ||
-            stem.Equals("AUX", StringComparison.OrdinalIgnoreCase) ||
-            stem.Equals("NUL", StringComparison.OrdinalIgnoreCase) ||
-            stem.Equals("CONIN$", StringComparison.OrdinalIgnoreCase) ||
-            stem.Equals("CONOUT$", StringComparison.OrdinalIgnoreCase) ||
-            (stem.Length == 4 &&
-             (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase) ||
-              stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) &&
-             stem[3] >= '1' && stem[3] <= '9'))
-        {
-            return "_" + cleaned;
-        }
-        return cleaned;
+        return IsReservedDeviceName(stem) ? "_" + cleaned : cleaned;
     }
+
+    private static readonly string[] ReservedDeviceNames = { "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$" };
+
+    private static bool IsReservedDeviceName(string stem) =>
+        ReservedDeviceNames.Contains(stem, StringComparer.OrdinalIgnoreCase) ||
+        (stem.Length == 4 && stem[3] is >= '1' and <= '9' &&
+         (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase) || stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)));
 }

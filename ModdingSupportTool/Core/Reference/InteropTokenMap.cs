@@ -20,7 +20,6 @@ namespace ModdingSupportTool.Core.Reference;
 public sealed class InteropTokenMap
 {
     private const string MethodInfoFieldPrefix = "NativeMethodInfoPtr_";
-    private static readonly Dictionary<ushort, OperandType> OperandTypes = BuildOperandTable();
 
     private readonly ImmutableArray<byte> _image;
     private readonly Dictionary<int, (TypeDefinitionHandle Type, string Field)> _byToken = new();
@@ -85,7 +84,7 @@ public sealed class InteropTokenMap
 
                 int? lastInt = null;
                 int? pendingToken = null;
-                foreach (var (op, operand) in Instructions(pe, method))
+                foreach (var (op, operand) in IlInstructions.Read(pe, method))
                 {
                     if (op == OpCodes.Ldc_I4.Value) lastInt = operand;
                     else if (op == OpCodes.Call.Value)
@@ -116,7 +115,7 @@ public sealed class InteropTokenMap
             string name = md.GetString(method.Name);
             if (name == ".cctor") continue;
 
-            foreach (var (op, operand) in Instructions(pe, method))
+            foreach (var (op, operand) in IlInstructions.Read(pe, method))
             {
                 if (op != OpCodes.Ldsfld.Value) continue;
                 string? field = MemberName(md, operand);
@@ -163,50 +162,4 @@ public sealed class InteropTokenMap
         return (ns.Length > 0 ? ns + "." : "") + string.Join(".", parts);
     }
 
-    // IL을 명령 단위로 읽어 (opcode, 4바이트 정수 피연산자)를 돌려준다. 정수가 아닌 피연산자는 0.
-    private static IEnumerable<(ushort Op, int Operand)> Instructions(PEReader pe, MethodDefinition method)
-    {
-        BlobReader il;
-        try { il = pe.GetMethodBody(method.RelativeVirtualAddress).GetILReader(); }
-        catch (Exception) { yield break; }
-
-        while (il.RemainingBytes > 0)
-        {
-            ushort op = il.ReadByte();
-            if (op == 0xFE)
-            {
-                if (il.RemainingBytes == 0) yield break;
-                op = (ushort)(0xFE00 | il.ReadByte());
-            }
-            if (!OperandTypes.TryGetValue(op, out var operandType)) yield break;
-
-            int operand = 0;
-            switch (operandType)
-            {
-                case OperandType.InlineNone: break;
-                case OperandType.ShortInlineBrTarget:
-                case OperandType.ShortInlineI:
-                case OperandType.ShortInlineVar: il.ReadByte(); break;
-                case OperandType.InlineVar: il.ReadUInt16(); break;
-                case OperandType.InlineI8:
-                case OperandType.InlineR: il.ReadInt64(); break;
-                case OperandType.InlineSwitch:
-                    int count = il.ReadInt32();
-                    for (int i = 0; i < count; i++) il.ReadInt32();
-                    break;
-                default: operand = il.ReadInt32(); break; // 4바이트: 정수·분기·토큰·float32
-            }
-            yield return (op, operand);
-        }
-    }
-
-    private static Dictionary<ushort, OperandType> BuildOperandTable()
-    {
-        var table = new Dictionary<ushort, OperandType>();
-        foreach (var field in typeof(OpCodes).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static))
-        {
-            if (field.GetValue(null) is OpCode code) table[(ushort)code.Value] = code.OperandType;
-        }
-        return table;
-    }
 }

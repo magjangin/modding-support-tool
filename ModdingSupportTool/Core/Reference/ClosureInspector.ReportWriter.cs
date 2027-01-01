@@ -83,26 +83,10 @@ public sealed partial class ClosureInspector
             bool stateMachine = IsStateMachine(type);
             var methods = SafeMethods(type).Where(m => m is not ConstructorInfo).ToList();
 
-            List<MethodBase> shown;
-            if (stateMachine)
-            {
-                // 코루틴/async 본문은 MoveNext에 있다. 나머지(IEnumerator.Reset, get_Current 등)는 훅 대상이 아니다.
-                if (!header && !Matches(type.Name, methodFilter)) return;
-                shown = methods.Where(m => m.Name == "MoveNext").ToList();
-            }
-            else
-            {
-                shown = methods.Where(m => header || Matches(m.Name, methodFilter)).ToList();
-                if (!header && methodFilter != null && shown.Count == 0) return;
-                // <>c는 메서드에 딸리지 않은 정적 람다 모음이라 필터 없이 볼 때 람다만 보여 준다.
-                if (!header && methodFilter == null) shown = shown.Where(m => IsCompilerGeneratedName(m.Name)).ToList();
-                if (!header && shown.Count == 0) return;
-            }
+            var shown = SelectMethods(type, methods, stateMachine, methodFilter, header);
+            if (shown == null) return;
 
-            string kind = stateMachine ? StateMachineKind(type)
-                : type.Name.StartsWith("<>c__DisplayClass", StringComparison.Ordinal) ? "클로저(캡처 변수 보관)"
-                : type.Name == "<>c" || type.Name.StartsWith("<>c__", StringComparison.Ordinal) ? "정적 람다 모음"
-                : "컴파일러 생성 타입";
+            string kind = stateMachine ? GetStateMachineKind(type) : GeneratedTypeKind(type.Name);
             string parent = ParentMethodName(type.Name) is { Length: > 0 } p ? $" ← {p}()" : "";
 
             _sb.AppendLine($"[{kind}] {DisplayName(type)}{parent}");
@@ -129,6 +113,28 @@ public sealed partial class ClosureInspector
             _items++;
         }
 
+        /// <summary>보여 줄 메서드를 고른다. 필터에 걸리는 것이 없어 타입을 통째로 건너뛸 때는 null.</summary>
+        private static List<MethodBase>? SelectMethods(Type type, List<MethodBase> methods, bool stateMachine, string? methodFilter, bool header)
+        {
+            if (stateMachine)
+            {
+                // 코루틴/async 본문은 MoveNext에 있다. 나머지(IEnumerator.Reset, get_Current 등)는 훅 대상이 아니다.
+                if (!header && !Matches(type.Name, methodFilter)) return null;
+                return methods.Where(m => m.Name == "MoveNext").ToList();
+            }
+
+            if (header) return methods;
+            var shown = methods.Where(m => Matches(m.Name, methodFilter)).ToList();
+            // <>c는 메서드에 딸리지 않은 정적 람다 모음이라 필터 없이 볼 때 람다만 보여 준다.
+            if (methodFilter == null) shown = shown.Where(m => IsCompilerGeneratedName(m.Name)).ToList();
+            return shown.Count == 0 ? null : shown;
+        }
+
+        private static string GeneratedTypeKind(string typeName) =>
+            typeName.StartsWith("<>c__DisplayClass", StringComparison.Ordinal) ? "클로저(캡처 변수 보관)"
+            : typeName == "<>c" || typeName.StartsWith("<>c__", StringComparison.Ordinal) ? "정적 람다 모음"
+            : "컴파일러 생성 타입";
+
         private void WriteHeader(Type type, string? methodFilter)
         {
             string sourceLabel = _owner.IsMono ? "Mono Managed" : $"{_owner.Flavor} DummyDll";
@@ -149,55 +155,56 @@ public sealed partial class ClosureInspector
             string rvaSuffix = _owner.IsMono ? "" : $"  RVA {rva ?? "없음"}";
             _sb.AppendLine($"{indent}{(m.IsStatic ? "static " : "")}{ret}{name}({parameters}){rvaSuffix}");
 
-            bool isGeneratedTarget = IsCompilerGeneratedName(m.Name) || IsCompilerGeneratedName(declaring.Name);
-            if (isGeneratedTarget)
-            {
-                if (_owner.IsMono)
-                {
-                    _sb.AppendLine($"{indent}  Harmony 대상: {DisplayFullName(declaring)} → \"{name}\"  (generate_harmony_patch로 TargetMethod() 코드 생성 가능)");
-                }
-                else
-                {
-                    _sb.AppendLine($"{indent}  Interop: {InteropMemberName(m, declaring, name)}");
-                }
+            if (IsCompilerGeneratedName(m.Name) || IsCompilerGeneratedName(declaring.Name)) WriteGeneratedTarget(m, indent, declaring, name);
+            if (m is MethodInfo method && FindStateMachine(method) is { } sm) WriteStateMachineLink(sm, indent);
+            if (rva != null && _map.TryGetValue(rva, out var sharing) && sharing.Count > 1) WriteSharedAddress(m, indent, sharing);
+        }
 
-                if (_owner.SummarizeBody(m, declaring) is { } summary)
-                {
-                    string tag = _owner.IsMono ? "IL 요약" : "ISIL 요약";
-                    _sb.AppendLine($"{indent}  {tag}: {summary.FormatOneLine()}");
-                }
+        // 람다·클로저·상태 머신은 이름으로 찾기 어려우므로 훅에 쓸 이름과 본문 요약을 함께 적는다.
+        private void WriteGeneratedTarget(MethodBase m, string indent, Type declaring, string name)
+        {
+            if (_owner.IsMono)
+            {
+                _sb.AppendLine($"{indent}  Harmony 대상: {DisplayFullName(declaring)} → \"{name}\"  (generate_harmony_patch로 TargetMethod() 코드 생성 가능)");
+            }
+            else
+            {
+                _sb.AppendLine($"{indent}  Interop: {InteropMemberName(m, declaring, name)}");
             }
 
-            if (m is MethodInfo method && FindStateMachine(method) is { } sm)
+            if (_owner.SummarizeBody(m, declaring) is { } summary)
             {
-                var moveNext = SafeMethods(sm).FirstOrDefault(x => x.Name == "MoveNext");
-                if (_owner.IsMono)
-                {
-                    _sb.AppendLine($"{indent}  → 본문은 {DisplayName(sm)}.MoveNext");
-                }
-                else
-                {
-                    _sb.AppendLine($"{indent}  → 본문은 {DisplayName(sm)}.MoveNext  RVA {(moveNext != null ? GetRva(moveNext) ?? "없음" : "없음")}" +
-                                   $"  (Interop: {(moveNext != null ? InteropMemberName(moveNext, sm, "MoveNext") : "?")})");
-                }
-                _sawStateMachine = true;
+                string tag = _owner.IsMono ? "IL 요약" : "ISIL 요약";
+                _sb.AppendLine($"{indent}  {tag}: {summary.FormatOneLine()}");
+            }
+        }
+
+        private void WriteStateMachineLink(Type stateMachine, string indent)
+        {
+            string body = $"{indent}  → 본문은 {DisplayName(stateMachine)}.MoveNext";
+            if (!_owner.IsMono)
+            {
+                var moveNext = SafeMethods(stateMachine).FirstOrDefault(x => x.Name == "MoveNext");
+                body += $"  RVA {(moveNext != null ? GetRva(moveNext) ?? "없음" : "없음")}" +
+                        $"  (Interop: {(moveNext != null ? InteropMemberName(moveNext, stateMachine, "MoveNext") : "?")})";
+            }
+            _sb.AppendLine(body);
+            _sawStateMachine = true;
+        }
+
+        private void WriteSharedAddress(MethodBase m, string indent, List<AddressEntry> sharing)
+        {
+            _sawSharedAddress = true;
+            if (sharing.Count >= CommonCodeThreshold)
+            {
+                _sb.AppendLine($"{indent}  ⚠ ICF 공용 코드: {sharing.Count:N0}개 메서드가 이 주소를 공유 (빈 메서드·단순 반환 같은 흔한 기계어). 이 주소의 네이티브 훅은 전부에서 실행됩니다.");
+                return;
             }
 
-            if (rva != null && _map.TryGetValue(rva, out var sharing) && sharing.Count > 1)
-            {
-                _sawSharedAddress = true;
-                if (sharing.Count >= CommonCodeThreshold)
-                {
-                    _sb.AppendLine($"{indent}  ⚠ ICF 공용 코드: {sharing.Count:N0}개 메서드가 이 주소를 공유 (빈 메서드·단순 반환 같은 흔한 기계어). 이 주소의 네이티브 훅은 전부에서 실행됩니다.");
-                }
-                else
-                {
-                    string self = m.Module.Assembly.GetName().Name ?? "";
-                    var peers = sharing.Where(p => !(p.Token == m.MetadataToken && p.Assembly == self)).Select(Describe).Distinct().ToList();
-                    _sb.AppendLine($"{indent}  ⚠ ICF: {sharing.Count}개 메서드가 같은 기계어 → " + string.Join(", ", peers.Take(PeerListLimit)) +
-                                   (peers.Count > PeerListLimit ? $" 외 {peers.Count - PeerListLimit}개" : ""));
-                }
-            }
+            string self = m.Module.Assembly.GetName().Name ?? "";
+            var peers = sharing.Where(p => !(p.Token == m.MetadataToken && p.Assembly == self)).Select(Describe).Distinct().ToList();
+            _sb.AppendLine($"{indent}  ⚠ ICF: {sharing.Count}개 메서드가 같은 기계어 → " + string.Join(", ", peers.Take(PeerListLimit)) +
+                           (peers.Count > PeerListLimit ? $" 외 {peers.Count - PeerListLimit}개" : ""));
         }
 
         public string Finish()
@@ -327,16 +334,6 @@ public sealed partial class ClosureInspector
             {
                 return false;
             }
-        }
-
-        private static string StateMachineKind(Type t)
-        {
-            try
-            {
-                if (t.GetInterfaces().Any(i => i.FullName == "System.Runtime.CompilerServices.IAsyncStateMachine")) return "async 상태 머신";
-            }
-            catch (Exception) { }
-            return "코루틴/이터레이터 상태 머신";
         }
 
         // [IteratorStateMachine(typeof(<X>d__40))] / [AsyncStateMachine(...)]
