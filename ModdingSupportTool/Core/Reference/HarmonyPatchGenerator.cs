@@ -140,9 +140,9 @@ public static partial class HarmonyPatchGenerator
     {
         string typeRef = TypeOfName(type);
         bool typeAccessible = il2Cpp || type.IsPublic;
-        bool memberAccessible = il2Cpp || target.IsPublic;
+
         string className = Sanitize($"{type.Name}_{(target.Kind == "ctor" ? "Ctor" : target.MemberName)}{(target.Kind is "getter" or "setter" ? "_" + Capitalize(target.Kind) : "")}_Patch{suffix}");
-        string instanceType = typeAccessible ? typeRef : "object";
+
 
         sb.Append("    // 대상: ").Append(type.FullName).Append(" → ").AppendLine(target.Signature);
         if (type.DisplayName.Contains('<'))
@@ -155,29 +155,10 @@ public static partial class HarmonyPatchGenerator
             notes.Add("제네릭 메서드는 TargetMethod() + MakeGenericMethod 로 닫힌 메서드를 지정해야 합니다.");
         }
 
-        string argumentTypes = target.Parameters.Count > 0
-            ? "new Type[] { " + string.Join(", ", target.Parameters.Select(p => $"typeof({StripNullable(p.Type)})")) + " }"
-            : "Type.EmptyTypes";
-        bool hasByRef = target.Parameters.Any(p => p.RefKind.Length > 0);
-        string argumentVariations = hasByRef
-            ? "new ArgumentType[] { " + string.Join(", ", target.Parameters.Select(p => p.RefKind switch { "out" => "ArgumentType.Out", "" => "ArgumentType.Normal", _ => "ArgumentType.Ref" })) + " }"
-            : "";
-
+        var arguments = ArgumentList.Of(target);
         if (typeAccessible && !target.IsGeneric)
         {
-            string memberRef = memberAccessible ? $"nameof({typeRef}.{target.MemberName})" : $"\"{target.MemberName}\"";
-            string methodType = target.Kind switch { "getter" => "MethodType.Getter", "setter" => "MethodType.Setter", "ctor" => "MethodType.Constructor", _ => "" };
-            var args = new List<string> { $"typeof({typeRef})" };
-            if (target.Kind != "ctor") args.Add(memberRef);
-            if (methodType.Length > 0) args.Add(methodType);
-            // 오버로드가 여럿이면 인자 타입으로 고르고, 생성자는 파라미터가 있으면 항상 지정한다. (없으면 기본 생성자를 찾는다)
-            bool needsArgumentTypes = target.Kind == "ctor" ? target.Parameters.Count > 0 : target.Kind == "method" && overloaded;
-            if (needsArgumentTypes)
-            {
-                args.Add(argumentTypes);
-                if (hasByRef) args.Add(argumentVariations);
-            }
-            sb.Append("    [HarmonyPatch(").Append(string.Join(", ", args)).AppendLine(")]");
+            sb.Append("    ").AppendLine(RenderPatchAttribute(typeRef, target, arguments, overloaded, il2Cpp || target.IsPublic));
             sb.Append("    internal static class ").AppendLine(className);
             sb.AppendLine("    {");
         }
@@ -185,19 +166,10 @@ public static partial class HarmonyPatchGenerator
         {
             // 접근할 수 없는 타입이거나 제네릭이면 TargetMethod로 대상을 직접 고른다.
             string typeLookup = typeAccessible ? $"typeof({typeRef})" : $"AccessTools.TypeByName(\"{ReflectionName(type)}\")";
-            string lookup = target.Kind switch
-            {
-                "ctor" => $"AccessTools.Constructor({typeLookup}, {argumentTypes})",
-                "getter" => $"AccessTools.PropertyGetter({typeLookup}, \"{target.MemberName}\")",
-                "setter" => $"AccessTools.PropertySetter({typeLookup}, \"{target.MemberName}\")",
-                _ => target.IsGeneric
-                    ? $"AccessTools.Method({typeLookup}, \"{target.MemberName}\").MakeGenericMethod(typeof(object) /* TODO: 구체 타입 */)"
-                    : $"AccessTools.Method({typeLookup}, \"{target.MemberName}\", {argumentTypes})"
-            };
             sb.AppendLine("    [HarmonyPatch]");
             sb.Append("    internal static class ").AppendLine(className);
             sb.AppendLine("    {");
-            sb.Append("        private static MethodBase TargetMethod() => ").Append(lookup).AppendLine(";");
+            sb.Append("        private static MethodBase TargetMethod() => ").Append(RenderTargetLookup(typeLookup, target, arguments.Types)).AppendLine(";");
             sb.AppendLine();
             if (!typeAccessible)
             {
@@ -205,21 +177,69 @@ public static partial class HarmonyPatchGenerator
             }
         }
 
-        var injected = new List<string>();
-        if (!target.IsStatic) injected.Add($"{instanceType} __instance");
-        injected.AddRange(target.Parameters.Select(p => (p.RefKind.Length > 0 ? "ref " : "") + $"{StripParams(p.Type)} {p.Name}"));
+        RenderPatchBodies(sb, target, kind, typeAccessible ? typeRef : "object");
+        sb.AppendLine("    }");
+    }
 
+    /// <summary>패치 대상의 인자 형식 배열. 참조 인자(ref/out/in)가 있을 때만 Variations가 채워진다.</summary>
+    private readonly record struct ArgumentList(string Types, string Variations)
+    {
+        public static ArgumentList Of(Target target)
+        {
+            string types = target.Parameters.Count > 0
+                ? "new Type[] { " + string.Join(", ", target.Parameters.Select(p => $"typeof({StripNullable(p.Type)})")) + " }"
+                : "Type.EmptyTypes";
+            string variations = target.Parameters.Any(p => p.RefKind.Length > 0)
+                ? "new ArgumentType[] { " + string.Join(", ", target.Parameters.Select(p => p.RefKind switch { "out" => "ArgumentType.Out", "" => "ArgumentType.Normal", _ => "ArgumentType.Ref" })) + " }"
+                : "";
+            return new ArgumentList(types, variations);
+        }
+    }
+
+    private static string RenderPatchAttribute(string typeRef, Target target, ArgumentList arguments, bool overloaded, bool memberAccessible)
+    {
+        var args = new List<string> { $"typeof({typeRef})" };
+        if (target.Kind != "ctor") args.Add(memberAccessible ? $"nameof({typeRef}.{target.MemberName})" : $"\"{target.MemberName}\"");
+        string methodType = target.Kind switch { "getter" => "MethodType.Getter", "setter" => "MethodType.Setter", "ctor" => "MethodType.Constructor", _ => "" };
+        if (methodType.Length > 0) args.Add(methodType);
+
+        // 오버로드가 여럿이면 인자 타입으로 고르고, 생성자는 파라미터가 있으면 항상 지정한다. (없으면 기본 생성자를 찾는다)
+        bool needsArgumentTypes = target.Kind == "ctor" ? target.Parameters.Count > 0 : target.Kind == "method" && overloaded;
+        if (needsArgumentTypes)
+        {
+            args.Add(arguments.Types);
+            if (arguments.Variations.Length > 0) args.Add(arguments.Variations);
+        }
+        return "[HarmonyPatch(" + string.Join(", ", args) + ")]";
+    }
+
+    private static string RenderTargetLookup(string typeLookup, Target target, string argumentTypes) => target.Kind switch
+    {
+        "ctor" => $"AccessTools.Constructor({typeLookup}, {argumentTypes})",
+        "getter" => $"AccessTools.PropertyGetter({typeLookup}, \"{target.MemberName}\")",
+        "setter" => $"AccessTools.PropertySetter({typeLookup}, \"{target.MemberName}\")",
+        _ => target.IsGeneric
+            ? $"AccessTools.Method({typeLookup}, \"{target.MemberName}\").MakeGenericMethod(typeof(object) /* TODO: 구체 타입 */)"
+            : $"AccessTools.Method({typeLookup}, \"{target.MemberName}\", {argumentTypes})"
+    };
+
+    private static void RenderPatchBodies(StringBuilder sb, Target target, PatchKind kind, string instanceType)
+    {
         bool returnsValue = target.ReturnType != "void" && target.Kind is "method" or "getter";
         bool wantPrefix = kind.HasFlag(PatchKind.Prefix) && target.Kind != "ctor";
         bool wantPostfix = kind.HasFlag(PatchKind.Postfix) || target.Kind == "ctor";
 
+        var injected = new List<string>();
+        if (!target.IsStatic) injected.Add($"{instanceType} __instance");
+        injected.AddRange(target.Parameters.Select(p => (p.RefKind.Length > 0 ? "ref " : "") + $"{StripParams(p.Type)} {p.Name}"));
+        if (returnsValue) injected.Add($"ref {target.ReturnType} __result");
+        string parameters = string.Join(", ", injected);
+
         if (wantPrefix)
         {
-            var prefixArgs = new List<string>(injected);
-            if (returnsValue) prefixArgs.Add($"ref {target.ReturnType} __result");
             sb.AppendLine("        // 원본 실행 전에 호출됩니다. false를 반환하면 원본을 건너뜁니다" + (returnsValue ? " (__result에 값을 넣어 반환값 대체)." : "."));
             sb.AppendLine("        // 다른 모드의 건너뛰기 여부를 확인하려면 'bool __runOriginal' 인자를 추가할 수 있습니다.");
-            sb.Append("        private static bool Prefix(").Append(string.Join(", ", prefixArgs)).AppendLine(")");
+            sb.Append("        private static bool Prefix(").Append(parameters).AppendLine(")");
             sb.AppendLine("        {");
             sb.AppendLine("            return true;");
             sb.AppendLine("        }");
@@ -228,15 +248,11 @@ public static partial class HarmonyPatchGenerator
         if (wantPostfix)
         {
             if (wantPrefix) sb.AppendLine();
-            var postfixArgs = new List<string>(injected);
-            if (returnsValue) postfixArgs.Add($"ref {target.ReturnType} __result");
             sb.AppendLine("        // 원본 실행 후에 호출됩니다." + (returnsValue ? " __result로 반환값을 읽거나 바꿀 수 있습니다." : ""));
-            sb.Append("        private static void Postfix(").Append(string.Join(", ", postfixArgs)).AppendLine(")");
+            sb.Append("        private static void Postfix(").Append(parameters).AppendLine(")");
             sb.AppendLine("        {");
             sb.AppendLine("        }");
         }
-
-        sb.AppendLine("    }");
     }
 
     private static List<string> CollectUsings(CompilationUnitSyntax root, ReferenceType type)

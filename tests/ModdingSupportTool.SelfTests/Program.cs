@@ -41,6 +41,7 @@ internal static class Program
             await McpBatchTests();
             ReferenceManifestTests(Path.Combine(scratch, "manifest"));
             await DumpServiceTests(Path.Combine(scratch, "dump"));
+            EventSignatureTests(Path.Combine(scratch, "events"));
         }
         finally
         {
@@ -65,6 +66,24 @@ internal static class Program
             Failures.Add(detail == null ? name : $"{name}: {detail}");
             Console.WriteLine("  FAIL " + name + (detail == null ? "" : " — " + detail));
         }
+    }
+
+#pragma warning disable CS0067 // 이벤트는 선언 모양만 본다
+    private sealed class EventSample
+    {
+        public static event Action? Shared;
+        private event Action? Hidden;
+        public event Action? Open;
+    }
+#pragma warning restore CS0067
+
+    private static void EventSignatureTests(string output)
+    {
+        new BuiltinSignatureDumper(new SignatureDumperOptions { TargetAssemblyPath = typeof(EventSample).Assembly.Location, OutputDirectory = output }).Dump();
+        string text = string.Concat(Directory.GetFiles(output, "*EventSample*.cs", SearchOption.AllDirectories).Select(File.ReadAllText));
+        Check("정적 이벤트는 static으로 적음", text.Contains("public static event Action Shared;"), text);
+        Check("비공개 이벤트는 private으로 적음", text.Contains("private event Action Hidden;"), text);
+        Check("공개 이벤트는 그대로", text.Contains("public event Action Open;"), text);
     }
 
     private static void TextCutTests()

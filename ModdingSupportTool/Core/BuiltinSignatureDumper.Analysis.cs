@@ -25,160 +25,37 @@ public sealed partial class BuiltinSignatureDumper
         if (type.IsEnum)
         {
             info.Kind = "enum";
-            foreach (var name in Enum.GetNames(type))
-            {
-                try
-                {
-                    var val = Convert.ChangeType(Enum.Parse(type, name), Enum.GetUnderlyingType(type), CultureInfo.InvariantCulture);
-                    info.EnumMembers.Add($"{name} = {val}");
-                }
-                catch
-                {
-                    info.EnumMembers.Add(name);
-                }
-            }
+            info.EnumMembers.AddRange(DescribeEnumMembers(type));
             return info;
         }
 
-        if (type.IsInterface) info.Kind = "interface";
-        else if (typeof(Delegate).IsAssignableFrom(type)) info.Kind = "delegate";
-        else if (type.IsValueType) info.Kind = "struct";
-        else info.Kind = "class";
-
+        info.Kind = GetTypeKind(type);
         if (type.IsAbstract && type.IsSealed) info.AccessModifiers += " static";
         else if (type.IsAbstract && !type.IsInterface) info.AccessModifiers += " abstract";
         else if (type.IsSealed && !type.IsValueType) info.AccessModifiers += " sealed";
 
-        BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
-
-        Type? baseType = type.BaseType != null && type.BaseType != typeof(object) && type.BaseType != typeof(ValueType) ? type.BaseType : null;
-        Type[] interfaces = type.GetInterfaces();
-
-        FieldInfo[] rawFields = type.GetFields(flags);
-        var fields = new List<FieldInfo>(rawFields.Length);
-        int omittedHere = 0;
-        for (int i = 0; i < rawFields.Length; i++)
-        {
-            var f = rawFields[i];
-            if (f.IsSpecialName) continue;
-            if (_stripInterop && IsInteropPlumbingField(f))
-            {
-                omittedHere++;
-                continue;
-            }
-            fields.Add(f);
-        }
-
-        PropertyInfo[] properties = type.GetProperties(flags);
-        EventInfo[] events = type.GetEvents(flags);
-
-        ConstructorInfo[] rawConstructors = type.GetConstructors(flags);
-        var constructors = new List<ConstructorInfo>(rawConstructors.Length);
-        for (int i = 0; i < rawConstructors.Length; i++)
-        {
-            var c = rawConstructors[i];
-            if (_stripInterop && IsInteropPlumbingConstructor(c))
-            {
-                omittedHere++;
-                continue;
-            }
-            constructors.Add(c);
-        }
-
-        if (omittedHere > 0) Interlocked.Add(ref _omittedInteropMembers, omittedHere);
-
-        MethodInfo[] rawMethods = type.GetMethods(flags);
-        var methods = new List<MethodInfo>(rawMethods.Length);
-        for (int i = 0; i < rawMethods.Length; i++)
-        {
-            var m = rawMethods[i];
-            if (!m.IsSpecialName) methods.Add(m);
-        }
+        var members = CollectMembers(type);
 
         // 파일에 실제로 등장하는 타입만으로 using을 만들고, 이름이 겹치는 타입은 네임스페이스를 붙인다.
         // (예: Il2CppSystem.Collections.Generic.List 를 System List 로 오인하지 않도록)
-        var referenced = new List<Type?>(1 + interfaces.Length + fields.Count + properties.Length + events.Length + constructors.Count * 2 + methods.Count * 2)
-        {
-            baseType
-        };
-        for (int i = 0; i < interfaces.Length; i++) referenced.Add(interfaces[i]);
-        for (int i = 0; i < fields.Count; i++) referenced.Add(fields[i].FieldType);
-        for (int i = 0; i < properties.Length; i++) referenced.Add(properties[i].PropertyType);
-        for (int i = 0; i < events.Length; i++) referenced.Add(events[i].EventHandlerType);
-        for (int i = 0; i < constructors.Count; i++)
-        {
-            var ps = constructors[i].GetParameters();
-            for (int j = 0; j < ps.Length; j++) referenced.Add(ps[j].ParameterType);
-        }
-        for (int i = 0; i < methods.Count; i++)
-        {
-            var m = methods[i];
-            referenced.Add(m.ReturnType);
-            var ps = m.GetParameters();
-            for (int j = 0; j < ps.Length; j++) referenced.Add(ps[j].ParameterType);
-        }
-
-        var names = new TypeNameFormatter(info.Namespace, referenced, GetNamespaceIndex);
+        var names = new TypeNameFormatter(info.Namespace, members.ReferencedTypes(), GetNamespaceIndex);
         info.Usings = names.Usings;
 
-        if (baseType != null)
-        {
-            info.BaseType = names.Format(baseType);
-        }
-
-        foreach (var iface in interfaces)
-        {
-            info.Interfaces.Add(names.Format(iface));
-        }
-
-        foreach (var field in fields)
-        {
-            string val = "";
-            if (field.IsLiteral && !field.IsInitOnly)
-            {
-                try { val = $" = {FormatLiteral(field.GetRawConstantValue())}"; } catch { }
-            }
-            info.Fields.Add($"{GetFieldModifiers(field)} {names.Format(field.FieldType)} {field.Name}{val};");
-        }
-
-        foreach (var prop in properties)
-        {
-            var getMethod = prop.GetGetMethod(true);
-            var setMethod = prop.GetSetMethod(true);
-
-            string getStr = getMethod != null ? (getMethod.IsPublic ? "get; " : $"{GetMethodAccess(getMethod)} get; ") : "";
-            string setStr = setMethod != null ? (setMethod.IsPublic ? "set; " : $"{GetMethodAccess(setMethod)} set; ") : "";
-            string access = getMethod != null ? GetMethodAccess(getMethod) : (setMethod != null ? GetMethodAccess(setMethod) : "public");
-            var accessor = getMethod ?? setMethod;
-            string mods = accessor != null ? GetMethodModifiers(accessor) : "";
-
-            info.Properties.Add($"{access}{mods} {names.Format(prop.PropertyType)} {prop.Name} {{ {getStr}{setStr}}}");
-        }
-
-        foreach (var ev in events)
-        {
-            info.Events.Add($"public event {names.Format(ev.EventHandlerType)} {ev.Name};");
-        }
+        if (members.BaseType != null) info.BaseType = names.Format(members.BaseType);
+        foreach (var iface in members.Interfaces) info.Interfaces.Add(names.Format(iface));
+        foreach (var field in members.Fields) info.Fields.Add(DescribeField(field, names));
+        foreach (var prop in members.Properties) info.Properties.Add(DescribeProperty(prop, names));
+        foreach (var ev in members.Events) info.Events.Add(DescribeEvent(ev, names));
 
         string ctorName = StripArity(type.Name);
-        foreach (var ctor in constructors)
+        foreach (var ctor in members.Constructors)
         {
             string access = ctor.IsStatic ? "static" : GetMethodAccess(ctor);
             string paramsStr = string.Join(", ", ctor.GetParameters().Select(p => FormatParameter(p, names)));
             info.Constructors.Add($"{access} {ctorName}({paramsStr});");
         }
 
-        foreach (var method in methods)
-        {
-            string retType = (method.ReturnType.IsByRef ? "ref " : "") + names.Format(method.ReturnType);
-            string paramsStr = string.Join(", ", method.GetParameters().Select(p => FormatParameter(p, names)));
-            string genArgs = method.IsGenericMethod ? $"<{string.Join(", ", method.GetGenericArguments().Select(t => t.Name))}>" : "";
-            string methodConstraints = method.IsGenericMethodDefinition
-                ? FormatConstraintsString(method.GetGenericArguments(), names)
-                : "";
-
-            info.Methods.Add($"{GetMethodAccess(method)}{GetMethodModifiers(method)} {retType} {method.Name}{genArgs}({paramsStr}){methodConstraints};");
-        }
+        foreach (var method in members.Methods) info.Methods.Add(DescribeMethod(method, names));
 
         if (type.IsGenericTypeDefinition)
         {
@@ -188,6 +65,142 @@ public sealed partial class BuiltinSignatureDumper
         }
 
         return info;
+    }
+
+    /// <summary>한 타입에서 레퍼런스에 적을 멤버들.</summary>
+    private sealed record TypeMembers(
+        Type? BaseType,
+        Type[] Interfaces,
+        List<FieldInfo> Fields,
+        PropertyInfo[] Properties,
+        EventInfo[] Events,
+        List<ConstructorInfo> Constructors,
+        List<MethodInfo> Methods)
+    {
+        public List<Type?> ReferencedTypes()
+        {
+            var referenced = new List<Type?>(1 + Interfaces.Length + Fields.Count + Properties.Length + Events.Length + Constructors.Count * 2 + Methods.Count * 2)
+            {
+                BaseType
+            };
+            referenced.AddRange(Interfaces);
+            foreach (var f in Fields) referenced.Add(f.FieldType);
+            foreach (var p in Properties) referenced.Add(p.PropertyType);
+            foreach (var e in Events) referenced.Add(e.EventHandlerType);
+            foreach (var c in Constructors)
+            {
+                foreach (var p in c.GetParameters()) referenced.Add(p.ParameterType);
+            }
+            foreach (var m in Methods)
+            {
+                referenced.Add(m.ReturnType);
+                foreach (var p in m.GetParameters()) referenced.Add(p.ParameterType);
+            }
+            return referenced;
+        }
+    }
+
+    /// <summary>선언된 멤버를 모은다. 인터롭 배관(네이티브 포인터 필드 등)을 빼기로 했으면 빼고 그 수를 센다.</summary>
+    private TypeMembers CollectMembers(Type type)
+    {
+        const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+        Type? baseType = type.BaseType != null && type.BaseType != typeof(object) && type.BaseType != typeof(ValueType) ? type.BaseType : null;
+        int omittedHere = 0;
+
+        var fields = new List<FieldInfo>();
+        foreach (var f in type.GetFields(flags))
+        {
+            if (f.IsSpecialName) continue;
+            if (_stripInterop && IsInteropPlumbingField(f)) omittedHere++;
+            else fields.Add(f);
+        }
+
+        var constructors = new List<ConstructorInfo>();
+        foreach (var c in type.GetConstructors(flags))
+        {
+            if (_stripInterop && IsInteropPlumbingConstructor(c)) omittedHere++;
+            else constructors.Add(c);
+        }
+
+        if (omittedHere > 0) Interlocked.Add(ref _omittedInteropMembers, omittedHere);
+
+        var methods = new List<MethodInfo>();
+        foreach (var m in type.GetMethods(flags))
+        {
+            if (!m.IsSpecialName) methods.Add(m);
+        }
+
+        return new TypeMembers(baseType, type.GetInterfaces(), fields, type.GetProperties(flags), type.GetEvents(flags), constructors, methods);
+    }
+
+    private static string GetTypeKind(Type type)
+    {
+        if (type.IsInterface) return "interface";
+        if (typeof(Delegate).IsAssignableFrom(type)) return "delegate";
+        return type.IsValueType ? "struct" : "class";
+    }
+
+    private static IEnumerable<string> DescribeEnumMembers(Type type)
+    {
+        foreach (var name in Enum.GetNames(type))
+        {
+            string text = name;
+            try
+            {
+                var val = Convert.ChangeType(Enum.Parse(type, name), Enum.GetUnderlyingType(type), CultureInfo.InvariantCulture);
+                text = $"{name} = {val}";
+            }
+            catch
+            {
+                // 값을 못 읽으면 이름만 적는다
+            }
+            yield return text;
+        }
+    }
+
+    private static string DescribeField(FieldInfo field, TypeNameFormatter names)
+    {
+        string val = "";
+        if (field.IsLiteral && !field.IsInitOnly)
+        {
+            try { val = $" = {FormatLiteral(field.GetRawConstantValue())}"; } catch { }
+        }
+        return $"{GetFieldModifiers(field)} {names.Format(field.FieldType)} {field.Name}{val};";
+    }
+
+    private static string DescribeProperty(PropertyInfo prop, TypeNameFormatter names)
+    {
+        var getMethod = prop.GetGetMethod(true);
+        var setMethod = prop.GetSetMethod(true);
+        var accessor = getMethod ?? setMethod;
+
+        string access = accessor != null ? GetMethodAccess(accessor) : "public";
+        string mods = accessor != null ? GetMethodModifiers(accessor) : "";
+        return $"{access}{mods} {names.Format(prop.PropertyType)} {prop.Name} {{ {DescribeAccessor(getMethod, "get")}{DescribeAccessor(setMethod, "set")}}}";
+    }
+
+    private static string DescribeAccessor(MethodInfo? accessor, string keyword)
+    {
+        if (accessor == null) return "";
+        return accessor.IsPublic ? keyword + "; " : $"{GetMethodAccess(accessor)} {keyword}; ";
+    }
+
+    // 전에는 private·static 이벤트도 모두 public event 로 적어, 패치 코드가 직접 접근하려다 컴파일되지 않았다.
+    private static string DescribeEvent(EventInfo ev, TypeNameFormatter names)
+    {
+        var accessor = ev.GetAddMethod(true) ?? ev.GetRemoveMethod(true);
+        string access = accessor != null ? GetMethodAccess(accessor) : "public";
+        string mods = accessor != null ? GetMethodModifiers(accessor) : "";
+        return $"{access}{mods} event {names.Format(ev.EventHandlerType)} {ev.Name};";
+    }
+
+    private static string DescribeMethod(MethodInfo method, TypeNameFormatter names)
+    {
+        string retType = (method.ReturnType.IsByRef ? "ref " : "") + names.Format(method.ReturnType);
+        string paramsStr = string.Join(", ", method.GetParameters().Select(p => FormatParameter(p, names)));
+        string genArgs = method.IsGenericMethod ? $"<{string.Join(", ", method.GetGenericArguments().Select(t => t.Name))}>" : "";
+        string constraints = method.IsGenericMethodDefinition ? FormatConstraintsString(method.GetGenericArguments(), names) : "";
+        return $"{GetMethodAccess(method)}{GetMethodModifiers(method)} {retType} {method.Name}{genArgs}({paramsStr}){constraints};";
     }
 
     private static string FormatConstraintsString(Type[] genericParams, TypeNameFormatter names)

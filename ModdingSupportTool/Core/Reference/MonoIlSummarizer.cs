@@ -85,12 +85,9 @@ internal sealed class MonoIlSummarizer
             try { il = pe.GetMethodBody(method.RelativeVirtualAddress).GetILReader(); }
             catch (Exception) { return null; }
 
-            var calls = new List<string>();
-            var callSet = new HashSet<string>(StringComparer.Ordinal);
-            var strings = new List<string>();
-            var stringSet = new HashSet<string>(StringComparer.Ordinal);
-            var fields = new List<string>();
-            var fieldSet = new HashSet<string>(StringComparer.Ordinal);
+            var calls = new UniqueList(MaxCalls);
+            var strings = new UniqueList(MaxStrings);
+            var fields = new UniqueList(MaxFields);
             int maxSwitchBranches = 0;
 
             while (il.RemainingBytes > 0)
@@ -103,62 +100,72 @@ internal sealed class MonoIlSummarizer
                 }
                 if (!OperandTypes.TryGetValue(op, out var operandType)) break;
 
-                int operand = 0;
-                switch (operandType)
+                int operand = ReadOperand(ref il, operandType);
+                if (operandType == OperandType.InlineSwitch)
                 {
-                    case OperandType.InlineNone:
-                        break;
-                    case OperandType.ShortInlineBrTarget:
-                    case OperandType.ShortInlineI:
-                    case OperandType.ShortInlineVar:
-                        il.ReadByte();
-                        break;
-                    case OperandType.InlineVar:
-                        il.ReadUInt16();
-                        break;
-                    case OperandType.InlineI8:
-                    case OperandType.InlineR:
-                        il.ReadInt64();
-                        break;
-                    case OperandType.InlineSwitch:
-                        int count = il.ReadInt32();
-                        if (count > maxSwitchBranches) maxSwitchBranches = count;
-                        for (int i = 0; i < count && il.RemainingBytes >= 4; i++) il.ReadInt32();
-                        break;
-                    default:
-                        operand = il.ReadInt32();
-                        break;
+                    maxSwitchBranches = Math.Max(maxSwitchBranches, operand);
                 }
-
-                if (op == OpCodes.Call.Value || op == OpCodes.Callvirt.Value || op == OpCodes.Newobj.Value)
+                else if (op == OpCodes.Call.Value || op == OpCodes.Callvirt.Value || op == OpCodes.Newobj.Value)
                 {
-                    if (calls.Count < MaxCalls && TryResolveCall(md, operand, out string callName) && callSet.Add(callName))
-                    {
-                        calls.Add(callName);
-                    }
+                    if (!calls.IsFull && TryResolveCall(md, operand, out string callName)) calls.Add(callName);
                 }
                 else if (op == OpCodes.Ldstr.Value)
                 {
-                    if (strings.Count < MaxStrings && TryResolveUserString(md, operand, out string literal) && stringSet.Add(literal))
-                    {
-                        strings.Add(literal);
-                    }
+                    if (!strings.IsFull && TryResolveUserString(md, operand, out string literal)) strings.Add(literal);
                 }
                 else if (op == OpCodes.Ldfld.Value || op == OpCodes.Stfld.Value || op == OpCodes.Ldsfld.Value || op == OpCodes.Stsfld.Value)
                 {
-                    if (fields.Count < MaxFields && TryResolveField(md, operand, out string fieldName) && fieldSet.Add(fieldName))
-                    {
-                        fields.Add(fieldName);
-                    }
+                    if (!fields.IsFull && TryResolveField(md, operand, out string fieldName)) fields.Add(fieldName);
                 }
             }
 
-            var summary = new MethodBodySummary(calls, strings, fields, maxSwitchBranches);
+            var summary = new MethodBodySummary(calls.Items, strings.Items, fields.Items, maxSwitchBranches);
             return summary.IsEmpty ? null : summary;
         }
         catch (Exception)
         {
             return null;
+        }
+    }
+
+    /// <summary>처음 나온 순서를 지키며 겹치지 않게, 정한 개수까지만 모은다.</summary>
+    private sealed class UniqueList(int limit)
+    {
+        private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
+        public List<string> Items { get; } = new();
+        public bool IsFull => Items.Count >= limit;
+
+        public void Add(string item)
+        {
+            if (_seen.Add(item)) Items.Add(item);
+        }
+    }
+
+    /// <summary>명령 뒤의 인자를 읽고 넘어간다. 토큰·4바이트 값은 그 값을, switch는 갈래 수를, 나머지는 0을 돌려준다.</summary>
+    private static int ReadOperand(ref BlobReader il, OperandType type)
+    {
+        switch (type)
+        {
+            case OperandType.InlineNone:
+                return 0;
+            case OperandType.ShortInlineBrTarget:
+            case OperandType.ShortInlineI:
+            case OperandType.ShortInlineVar:
+                il.ReadByte();
+                return 0;
+            case OperandType.InlineVar:
+                il.ReadUInt16();
+                return 0;
+            case OperandType.InlineI8:
+            case OperandType.InlineR:
+                il.ReadInt64();
+                return 0;
+            case OperandType.InlineSwitch:
+                int count = il.ReadInt32();
+                for (int i = 0; i < count && il.RemainingBytes >= 4; i++) il.ReadInt32();
+                return count;
+            default:
+                return il.ReadInt32();
         }
     }
 

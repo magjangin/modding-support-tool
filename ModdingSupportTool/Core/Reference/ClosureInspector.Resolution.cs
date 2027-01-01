@@ -37,179 +37,175 @@ public sealed partial class ClosureInspector
         }
 
         var type = matches[0];
-        var map = IsMono ? new Dictionary<string, List<AddressEntry>>(StringComparer.OrdinalIgnoreCase) : GetAddressMap(ct);
         string wantedMethod = methodQuery.Trim();
-        string mangledWanted = Mangle(wantedMethod);
-
-        const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
-        var found = new List<(Type Declaring, MethodBase Method)>();
-
-        void CollectFrom(Type t)
-        {
-            IEnumerable<MethodBase> ms;
-            try { ms = t.GetMethods(All).Cast<MethodBase>(); }
-            catch (Exception) { return; }
-
-            foreach (var m in ms)
-            {
-                if (string.Equals(m.Name, wantedMethod, StringComparison.Ordinal) ||
-                    string.Equals(Mangle(m.Name), mangledWanted, StringComparison.OrdinalIgnoreCase))
-                {
-                    found.Add((t, m));
-                    continue;
-                }
-
-                // Il2CppInterop 개명된 이름(Method_Internal_..._PDM_0)으로 직접 지정한 경우도 토큰 매핑으로 찾는다.
-                if (!IsMono && GetInteropMap(t.Assembly) is { } imap && imap.Resolve(Il2CppToken(m)) is { } hit &&
-                    string.Equals(hit.MethodName, wantedMethod, StringComparison.OrdinalIgnoreCase))
-                {
-                    found.Add((t, m));
-                }
-            }
-        }
-
-        CollectFrom(type);
-        if (found.Count == 0 && !IsCompilerGeneratedName(type.Name))
-        {
-            // 소유 타입을 넘기고 method로 람다/클로저 메서드명을 넘긴 경우 중첩 컴파일러 생성 타입도 검색한다.
-            Type[] nested;
-            try { nested = type.GetNestedTypes(All); }
-            catch (Exception) { nested = Array.Empty<Type>(); }
-
-            foreach (var n in nested.Where(n => IsCompilerGeneratedName(n.Name)))
-            {
-                CollectFrom(n);
-            }
-        }
-
+        var found = FindClosureMethods(type, wantedMethod);
         if (found.Count == 0)
         {
             return (Array.Empty<ClosureTargetInfo>(), $"'{DisplayFullName(type)}' (및 중첩 클로저)에서 '{wantedMethod}' 메서드를 찾지 못했습니다. 먼저 inspect_closures로 정확한 이름을 확인하세요.");
         }
 
-        var results = new List<ClosureTargetInfo>();
-        foreach (var (declaring, m) in found)
+        var map = IsMono ? new Dictionary<string, List<AddressEntry>>(StringComparer.OrdinalIgnoreCase) : GetAddressMap(ct);
+        return (found.Select(f => DescribeTarget(f.Declaring, f.Method, map, interopLookup)).ToList(), null);
+    }
+
+    private const BindingFlags AllDeclared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+
+    /// <summary>타입에서 이름이 맞는 메서드를 찾고, 없으면 그 안의 컴파일러 생성 타입(클로저·상태 머신)까지 본다.</summary>
+    private List<(Type Declaring, MethodBase Method)> FindClosureMethods(Type type, string wantedMethod)
+    {
+        var found = MatchingMethods(type, wantedMethod);
+        if (found.Count > 0 || IsCompilerGeneratedName(type.Name)) return found;
+
+        // 소유 타입을 넘기고 method로 람다/클로저 메서드명을 넘긴 경우 중첩 컴파일러 생성 타입도 검색한다.
+        Type[] nested;
+        try { nested = type.GetNestedTypes(AllDeclared); }
+        catch (Exception) { nested = Array.Empty<Type>(); }
+
+        foreach (var n in nested.Where(n => IsCompilerGeneratedName(n.Name)))
         {
-            Type owner = declaring;
-            while (owner.IsNested && owner.DeclaringType != null && IsCompilerGeneratedName(owner.Name))
+            found.AddRange(MatchingMethods(n, wantedMethod));
+        }
+        return found;
+    }
+
+    private List<(Type Declaring, MethodBase Method)> MatchingMethods(Type t, string wantedMethod)
+    {
+        var found = new List<(Type Declaring, MethodBase Method)>();
+        MethodInfo[] methods;
+        try { methods = t.GetMethods(AllDeclared); }
+        catch (Exception) { return found; }
+
+        string mangledWanted = Mangle(wantedMethod);
+        foreach (var m in methods)
+        {
+            bool sameName = string.Equals(m.Name, wantedMethod, StringComparison.Ordinal) ||
+                            string.Equals(Mangle(m.Name), mangledWanted, StringComparison.OrdinalIgnoreCase);
+
+            // Il2CppInterop 개명된 이름(Method_Internal_..._PDM_0)으로 직접 지정한 경우도 토큰 매핑으로 찾는다.
+            if (sameName || (!IsMono && GetInteropMap(t.Assembly)?.Resolve(Il2CppToken(m)) is { } hit &&
+                             string.Equals(hit.MethodName, wantedMethod, StringComparison.OrdinalIgnoreCase)))
             {
-                owner = owner.DeclaringType;
+                found.Add((t, m));
             }
+        }
+        return found;
+    }
 
-            string ownerNs = owner.Namespace ?? "";
-            Type nsHolder = owner;
-            while (nsHolder.IsNested && nsHolder.DeclaringType != null) nsHolder = nsHolder.DeclaringType;
-            ownerNs = nsHolder.Namespace ?? "";
-
-            string? nestedName = ReferenceEquals(declaring, owner) ? null : StripArity(declaring.Name);
-            string retType = m is MethodInfo mi ? FormatType(mi.ReturnType) : "void";
-            var parameters = new List<(string Name, string Type, string RefKind)>();
-            try
-            {
-                foreach (var p in m.GetParameters())
-                {
-                    string refKind = p.IsOut ? "out" : p.IsIn ? "in" : p.ParameterType.IsByRef ? "ref" : "";
-                    parameters.Add((p.Name ?? $"arg{p.Position}", FormatType(p.ParameterType), refKind));
-                }
-            }
-            catch (Exception) { }
-
-            string? rva = IsMono ? null : GetRva(m);
-            int icfCount = 0;
-            var icfPeers = new List<string>();
-            if (rva != null && map.TryGetValue(rva, out var sharing) && sharing.Count > 1)
-            {
-                icfCount = sharing.Count;
-                string self = m.Module.Assembly.GetName().Name ?? "";
-                icfPeers = sharing.Where(p => !(p.Token == m.MetadataToken && p.Assembly == self))
-                    .Select(p => p.Assembly.StartsWith("Assembly-CSharp", StringComparison.OrdinalIgnoreCase) ? p.Display : $"[{p.Assembly}] {p.Display}")
-                    .Distinct()
-                    .Take(PeerListLimit)
-                    .ToList();
-            }
-
-            string? interopType = null;
-            string? interopMethod = null;
-            bool missingInInterop = false;
-            bool renamedInInterop = false;
-            if (!IsMono)
-            {
-                string displayMangled = Mangle(DisplayName(declaring));
-                string memberMangled = m.Name == ".ctor" ? ".ctor" : Mangle(m.Name);
-                var imap = GetInteropMap(declaring.Assembly);
-                if (imap != null)
-                {
-                    if (imap.Resolve(Il2CppToken(m)) is { } hit)
-                    {
-                        interopType = hit.TypeName;
-                        interopMethod = hit.MethodName;
-                        renamedInInterop = m.Name.Contains('|') || (!string.Equals(hit.MethodName, memberMangled, StringComparison.Ordinal) && m.Name != ".ctor");
-                    }
-                    else
-                    {
-                        missingInInterop = true;
-                    }
-                }
-                else if (interopLookup != null && interopLookup(displayMangled, memberMangled).Name is { } full)
-                {
-                    int lastDot = full.LastIndexOf('.');
-                    if (lastDot > 0)
-                    {
-                        interopType = full[..lastDot];
-                        interopMethod = full[(lastDot + 1)..];
-                    }
-                }
-                else
-                {
-                    string guessNs = ownerNs.StartsWith("UnityEngine", StringComparison.Ordinal) || ownerNs.StartsWith("Unity.", StringComparison.Ordinal)
-                        ? ownerNs
-                        : (ownerNs.Length == 0 ? "Il2Cpp" : "Il2Cpp" + ownerNs);
-                    interopType = guessNs + "." + displayMangled;
-                    interopMethod = memberMangled;
-                }
-            }
-
-            var fields = new List<(string Name, string Type, string? Offset)>();
-            try
-            {
-                foreach (var f in declaring.GetFields(All).Where(f => !f.IsLiteral && !f.IsStatic))
-                {
-                    fields.Add((f.Name, FormatType(f.FieldType), IsMono ? null : GetFieldOffset(f)));
-                }
-            }
-            catch (Exception) { }
-
-            bool isSm = IsStateMachineType(declaring);
-            string? smKind = isSm ? GetStateMachineKind(declaring) : null;
-            string? parentMethod = ParentMethodName(m.Name) ?? ParentMethodName(declaring.Name);
-
-            results.Add(new ClosureTargetInfo(
-                IsMono,
-                declaring.Assembly.GetName().Name ?? "",
-                ownerNs,
-                DisplayName(owner),
-                DisplayFullName(declaring),
-                DisplayName(declaring),
-                nestedName,
-                m.Name,
-                string.IsNullOrEmpty(parentMethod) ? null : parentMethod,
-                interopType,
-                interopMethod,
-                missingInInterop,
-                renamedInInterop,
-                retType,
-                parameters,
-                m.IsStatic,
-                isSm,
-                smKind,
-                rva,
-                icfCount,
-                icfPeers,
-                fields,
-                SummarizeBody(m, declaring)));
+    private ClosureTargetInfo DescribeTarget(
+        Type declaring,
+        MethodBase m,
+        Dictionary<string, List<AddressEntry>> map,
+        Func<string, string?, InteropLookup>? interopLookup)
+    {
+        Type owner = declaring;
+        while (owner.IsNested && owner.DeclaringType != null && IsCompilerGeneratedName(owner.Name))
+        {
+            owner = owner.DeclaringType;
         }
 
-        return (results, null);
+        Type nsHolder = owner;
+        while (nsHolder.IsNested && nsHolder.DeclaringType != null) nsHolder = nsHolder.DeclaringType;
+        string ownerNs = nsHolder.Namespace ?? "";
+
+        string? rva = IsMono ? null : GetRva(m);
+        var (icfCount, icfPeers) = FindSharedAddress(m, rva, map);
+        var interop = IsMono ? default : ResolveInteropName(declaring, m, ownerNs, interopLookup);
+        bool isSm = IsStateMachineType(declaring);
+        string? parentMethod = ParentMethodName(m.Name) ?? ParentMethodName(declaring.Name);
+
+        return new ClosureTargetInfo(
+            IsMono,
+            declaring.Assembly.GetName().Name ?? "",
+            ownerNs,
+            DisplayName(owner),
+            DisplayFullName(declaring),
+            DisplayName(declaring),
+            ReferenceEquals(declaring, owner) ? null : StripArity(declaring.Name),
+            m.Name,
+            string.IsNullOrEmpty(parentMethod) ? null : parentMethod,
+            interop.Type,
+            interop.Method,
+            interop.Missing,
+            interop.Renamed,
+            m is MethodInfo mi ? FormatType(mi.ReturnType) : "void",
+            DescribeParameters(m),
+            m.IsStatic,
+            isSm,
+            isSm ? GetStateMachineKind(declaring) : null,
+            rva,
+            icfCount,
+            icfPeers,
+            DescribeInstanceFields(declaring),
+            SummarizeBody(m, declaring));
+    }
+
+    private static List<(string Name, string Type, string RefKind)> DescribeParameters(MethodBase m)
+    {
+        var parameters = new List<(string Name, string Type, string RefKind)>();
+        try
+        {
+            foreach (var p in m.GetParameters())
+            {
+                string refKind = p.IsOut ? "out" : p.IsIn ? "in" : p.ParameterType.IsByRef ? "ref" : "";
+                parameters.Add((p.Name ?? $"arg{p.Position}", FormatType(p.ParameterType), refKind));
+            }
+        }
+        catch (Exception) { }
+        return parameters;
+    }
+
+    private List<(string Name, string Type, string? Offset)> DescribeInstanceFields(Type declaring)
+    {
+        var fields = new List<(string Name, string Type, string? Offset)>();
+        try
+        {
+            foreach (var f in declaring.GetFields(AllDeclared).Where(f => !f.IsLiteral && !f.IsStatic))
+            {
+                fields.Add((f.Name, FormatType(f.FieldType), IsMono ? null : GetFieldOffset(f)));
+            }
+        }
+        catch (Exception) { }
+        return fields;
+    }
+
+    /// <summary>같은 네이티브 주소를 쓰는(ICF로 합쳐진) 다른 메서드를 찾는다. 혼자 쓰면 (0, 빈 목록).</summary>
+    private static (int Count, List<string> Peers) FindSharedAddress(MethodBase m, string? rva, Dictionary<string, List<AddressEntry>> map)
+    {
+        if (rva == null || !map.TryGetValue(rva, out var sharing) || sharing.Count <= 1) return (0, new List<string>());
+
+        string self = m.Module.Assembly.GetName().Name ?? "";
+        var peers = sharing.Where(p => !(p.Token == m.MetadataToken && p.Assembly == self))
+            .Select(p => p.Assembly.StartsWith("Assembly-CSharp", StringComparison.OrdinalIgnoreCase) ? p.Display : $"[{p.Assembly}] {p.Display}")
+            .Distinct()
+            .Take(PeerListLimit)
+            .ToList();
+        return (sharing.Count, peers);
+    }
+
+    /// <summary>Il2CppInterop이 붙인 이름을 찾는다. 토큰 대응표 → 조회 함수 → 이름 규칙 추정 순서다.</summary>
+    private (string? Type, string? Method, bool Missing, bool Renamed) ResolveInteropName(
+        Type declaring, MethodBase m, string ownerNs, Func<string, string?, InteropLookup>? interopLookup)
+    {
+        string displayMangled = Mangle(DisplayName(declaring));
+        string memberMangled = m.Name == ".ctor" ? ".ctor" : Mangle(m.Name);
+
+        if (GetInteropMap(declaring.Assembly) is { } imap)
+        {
+            if (imap.Resolve(Il2CppToken(m)) is not { } hit) return (null, null, true, false);
+            bool renamed = m.Name.Contains('|') || (!string.Equals(hit.MethodName, memberMangled, StringComparison.Ordinal) && m.Name != ".ctor");
+            return (hit.TypeName, hit.MethodName, false, renamed);
+        }
+
+        if (interopLookup != null && interopLookup(displayMangled, memberMangled).Name is { } full)
+        {
+            int lastDot = full.LastIndexOf('.');
+            return lastDot > 0 ? (full[..lastDot], full[(lastDot + 1)..], false, false) : default;
+        }
+
+        string guessNs = ownerNs.StartsWith("UnityEngine", StringComparison.Ordinal) || ownerNs.StartsWith("Unity.", StringComparison.Ordinal)
+            ? ownerNs
+            : (ownerNs.Length == 0 ? "Il2Cpp" : "Il2Cpp" + ownerNs);
+        return (guessNs + "." + displayMangled, memberMangled, false, false);
     }
 
     private static bool IsStateMachineType(Type t)

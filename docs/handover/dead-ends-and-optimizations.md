@@ -35,6 +35,10 @@
   - 여러 더미 디렉터리(`DummyDll` / `cpp2il_out` / `IsilDump` 필드 오프셋 등)를 교대로 호출할 때마다 캐시가 파괴·재생성되어 메타데이터를 다시 읽는 병목이 있었다 → `ConcurrentDictionary` 기반 Multi-Cache로 개선.
 - **ISIL 검색 시 `StringReader.ReadLine` GC 할당 병목**:
   - 수십만 줄의 텍스트를 읽을 때 매 줄마다 문자열 인스턴스가 힙에 할당되어 GC 일시정지가 발생했다 → `text.AsSpan().EnumerateLines()`와 `Span` 비교를 적용하여 매칭되지 않는 99.9% 줄에 대해 힙 할당 0(Zero-Allocation) 달성.
+- **덤프가 이벤트를 모두 `public event`로 적던 것 (v0.1.11)**:
+  - 비공개·정적 이벤트도 공개 이벤트로 보여, 그대로 쓰면 컴파일이 안 되거나 인스턴스에서 찾게 됐다 → `DescribeEvent`가 `add` 접근자의 접근 수준과 `static`을 적는다.
+- **`closures`의 "같은 주소" 목록 순서가 실행마다 바뀌던 것 (v0.1.11)**:
+  - 병렬로 모은 순서를 그대로 내보냈다 → 파일 경로로 정렬하고 `Assembly-CSharp`을 먼저 둔다(`ClosureInspector.AddressIndex.cs`).
 
 ## 2. 기능·배포 개선 사항
 

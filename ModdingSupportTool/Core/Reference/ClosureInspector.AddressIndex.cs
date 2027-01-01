@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -21,10 +20,13 @@ public sealed partial class ClosureInspector
     {
         if (_addressMap != null) return _addressMap;
 
-        var perAssembly = new ConcurrentBag<List<(string Rva, AddressEntry Entry)>>();
-        Parallel.ForEach(_assemblyPaths.Where(File.Exists),
-            new ParallelOptions { CancellationToken = ct },
-            path => perAssembly.Add(AddressIndexer.Index(path)));
+        // 먼저 끝난 순서로 모으면 같은 질문의 답이 실행마다 달라진다. 게임 코드를 앞에 두고 순서를 고정한다.
+        var paths = _assemblyPaths.Where(File.Exists)
+            .OrderBy(path => Path.GetFileName(path).StartsWith("Assembly-CSharp", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(path => Path.GetFileName(path), StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var perAssembly = new List<(string Rva, AddressEntry Entry)>[paths.Length];
+        Parallel.For(0, paths.Length, new ParallelOptions { CancellationToken = ct }, i => perAssembly[i] = AddressIndexer.Index(paths[i]));
 
         var map = new Dictionary<string, List<AddressEntry>>(StringComparer.OrdinalIgnoreCase);
         foreach (var (rva, entry) in perAssembly.SelectMany(x => x))
