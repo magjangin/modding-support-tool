@@ -33,6 +33,7 @@ internal static class Program
             EngineParsingTests();
             IsilTextMatcherTests();
             IsilLocatorTests(Path.Combine(scratch, "isil"));
+            IsilNestedTypeTests(Path.Combine(scratch, "isil-nested"));
             ReferenceIndexTests(Path.Combine(scratch, "ref"));
             await AgentInstallerTests(Path.Combine(scratch, "agent"));
             await AgentInstallerSecurityTests();
@@ -132,6 +133,28 @@ internal static class Program
         Check("대소문자 무시 검색", IsilTextMatcher.ContainsAsciiIgnoreCase(hay, Encoding.ASCII.GetBytes("tostring")));
         Check("없는 단어", !IsilTextMatcher.ContainsAsciiIgnoreCase(hay, Encoding.ASCII.GetBytes("movnext")));
         Check("끝에 걸친 부분 일치는 아님", !IsilTextMatcher.ContainsAsciiIgnoreCase(hay, Encoding.ASCII.GetBytes("raxx")));
+    }
+
+    private static void IsilNestedTypeTests(string root)
+    {
+        Console.WriteLine("[IsilInspector 중첩 타입]");
+        // Cpp2IL이 만드는 자리와 이름: <어셈블리>/<네임스페이스 폴더>/<바깥>_NestedType_<안쪽>.txt, < >는 _로 바뀐다.
+        WriteType(Path.Combine("Game", "Play"), "Guide_NestedType___c", "<Move>b__0", "Target.Play");
+        WriteType(Path.Combine("Game", "Play"), "Guide_NestedType_Bar", "Draw", "Target.Draw");
+        WriteType(Path.Combine("Other", "Play"), "Guide_NestedType_Bar", "Draw", "Target.Wrong");
+        WriteType("UI", "Scrollbar", "Draw", "Target.Scroll");
+
+        Check("네임스페이스가 있는 람다 타입의 본문 요약",
+            IsilInspector.TrySummarizeMethod(root, "Game.Play.Guide.<>c", "<Move>b__0")?.Calls.SequenceEqual(new[] { "Target.Play" }) == true);
+        Check("이름이 비슷한 다른 타입으로 새지 않음",
+            IsilInspector.TrySummarizeMethod(root, "Game.Play.Guide.Bar", "Draw")?.Calls.SequenceEqual(new[] { "Target.Draw" }) == true);
+
+        void WriteType(string directory, string name, string method, string call)
+        {
+            string folder = Path.Combine(root, "Assembly-CSharp", directory);
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, name + ".txt"), $"Type: {name}\n\nMethod: System.Void {method}()\n\nISIL:\n\t001 Call {call}, rcx\n");
+        }
     }
 
     private static void IsilLocatorTests(string root)

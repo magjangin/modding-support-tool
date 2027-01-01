@@ -39,6 +39,8 @@
   - 비공개·정적 이벤트도 공개 이벤트로 보여, 그대로 쓰면 컴파일이 안 되거나 인스턴스에서 찾게 됐다 → `DescribeEvent`가 `add` 접근자의 접근 수준과 `static`을 적는다.
 - **`closures`의 "같은 주소" 목록 순서가 실행마다 바뀌던 것 (v0.1.11)**:
   - 병렬로 모은 순서를 그대로 내보냈다 → 파일 경로로 정렬하고 `Assembly-CSharp`을 먼저 둔다(`ClosureInspector.AddressIndex.cs`).
+- **네임스페이스가 있는 람다·코루틴의 ISIL을 못 찾던 것 (v0.1.12)**:
+  - Cpp2IL은 `Game/Play/Guide_NestedType___c.txt`처럼 네임스페이스는 폴더로, 중첩은 `_NestedType_`으로 적는데 모든 점을 `_NestedType_`으로 바꿔 찾았다. `closures`의 ISIL 요약이 네임스페이스 없는 타입에서만 나왔고, `isil Ns.Outer.Bar`는 이름 끝이 같은 `Scrollbar`를 보여 줬다 → 네임스페이스가 끝날 수 있는 자리마다 폴더와 파일 이름을 함께 맞춰 본다(`FindNamespacedNestedTypeFile`).
 
 ## 2. 기능·배포 개선 사항
 

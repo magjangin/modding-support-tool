@@ -297,22 +297,7 @@ public sealed partial class ReferenceIndex
                 if (score > 0) hits.Add(new SearchHit(type, null, score + 5 - Penalty(type))); // 같은 점수면 타입을 먼저 보여준다
             }
 
-            if (scope == SearchScope.Types) continue;
-
-            foreach (var member in type.Members)
-            {
-                if (!InScope(member.Kind, scope)) continue;
-                int nameScore = matcher.Score(member.Name);
-                bool memberGen = member.IsCompilerGenerated;
-                if (memberGen && !allowGenerated)
-                {
-                    if (nameScore > 0 || matcher.Score($"{type.DisplayName}.{member.Name}") > 0) skippedGenerated++;
-                    continue;
-                }
-
-                int score = Math.Max(nameScore, matcher.Score($"{type.DisplayName}.{member.Name}"));
-                if (score > 0) hits.Add(new SearchHit(type, member, score - Penalty(type) - (memberGen ? 30 : 0)));
-            }
+            if (scope != SearchScope.Types) skippedGenerated += SearchMembers(matcher, type, scope, allowGenerated, hits);
         }
 
         return hits
@@ -322,6 +307,23 @@ public sealed partial class ReferenceIndex
             .ThenBy(h => h.Type.FullName, StringComparer.Ordinal)
             .Take(Math.Max(1, limit))
             .ToList();
+    }
+
+    /// <summary>타입의 멤버 가운데 맞는 것을 담고, 검색어에는 맞지만 컴파일러가 만든 것이라 뺀 수를 돌려준다.</summary>
+    private static int SearchMembers(QueryMatcher matcher, ReferenceType type, SearchScope scope, bool allowGenerated, List<SearchHit> hits)
+    {
+        int skipped = 0;
+        foreach (var member in type.Members)
+        {
+            if (!InScope(member.Kind, scope)) continue;
+            int score = Math.Max(matcher.Score(member.Name), matcher.Score($"{type.DisplayName}.{member.Name}"));
+            if (score <= 0) continue;
+
+            bool generated = member.IsCompilerGenerated;
+            if (generated && !allowGenerated) skipped++;
+            else hits.Add(new SearchHit(type, member, score - Penalty(type) - (generated ? 30 : 0)));
+        }
+        return skipped;
     }
 
     private static bool LooksLikeGeneratedQuery(string query) =>

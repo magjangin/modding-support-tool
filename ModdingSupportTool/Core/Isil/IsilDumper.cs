@@ -59,42 +59,9 @@ public static class IsilDumper
         progress?.Invoke($"[IsilDumper] 대상 게임: {effectiveGameRoot}");
         progress?.Invoke($"[IsilDumper] 출력 폴더: {outputDir}");
 
-        var psi = new ProcessStartInfo
-        {
-            FileName = cpp2ilExe,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            // Cpp2IL은 .NET 앱이라 UTF-8로 쓴다. 기본(시스템 코드 페이지)으로 읽으면 한글 게임 경로가 깨진다.
-            StandardOutputEncoding = System.Text.Encoding.UTF8,
-            StandardErrorEncoding = System.Text.Encoding.UTF8,
-            CreateNoWindow = true,
-            WorkingDirectory = Path.GetDirectoryName(cpp2ilExe) ?? effectiveGameRoot
-        };
-        psi.ArgumentList.Add("--game-path");
-        psi.ArgumentList.Add(effectiveGameRoot);
-        psi.ArgumentList.Add("--output-as");
-        psi.ArgumentList.Add("isil");
-        psi.ArgumentList.Add("--output-to");
-        psi.ArgumentList.Add(outputDir);
-
-        using var process = new Process { StartInfo = psi };
-
-        process.OutputDataReceived += (_, e) =>
-        {
-            if (!string.IsNullOrWhiteSpace(e.Data))
-            {
-                progress?.Invoke($"[Cpp2IL] {e.Data}");
-            }
-        };
-
-        process.ErrorDataReceived += (_, e) =>
-        {
-            if (!string.IsNullOrWhiteSpace(e.Data))
-            {
-                progress?.Invoke($"[Cpp2IL:ERR] {e.Data}");
-            }
-        };
+        using var process = new Process { StartInfo = CreateStartInfo(cpp2ilExe, effectiveGameRoot, outputDir) };
+        process.OutputDataReceived += (_, e) => Relay("[Cpp2IL]", e.Data);
+        process.ErrorDataReceived += (_, e) => Relay("[Cpp2IL:ERR]", e.Data);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(DefaultTimeout);
@@ -138,16 +105,37 @@ public static class IsilDumper
         }
 
         IsilFileIndex.Invalidate(resolvedDir);
-        int fileCount = 0;
+        return new IsilDumpResult(true, resolvedDir, FileCount: CountFiles(resolvedDir), Elapsed: sw.Elapsed);
+
+        void Relay(string label, string? line)
+        {
+            if (!string.IsNullOrWhiteSpace(line)) progress?.Invoke($"{label} {line}");
+        }
+    }
+
+    private static ProcessStartInfo CreateStartInfo(string cpp2ilExe, string gameRoot, string outputDir) => new()
+    {
+        FileName = cpp2ilExe,
+        UseShellExecute = false,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+        // Cpp2IL은 .NET 앱이라 UTF-8로 쓴다. 기본(시스템 코드 페이지)으로 읽으면 한글 게임 경로가 깨진다.
+        StandardOutputEncoding = System.Text.Encoding.UTF8,
+        StandardErrorEncoding = System.Text.Encoding.UTF8,
+        CreateNoWindow = true,
+        WorkingDirectory = Path.GetDirectoryName(cpp2ilExe) ?? gameRoot,
+        ArgumentList = { "--game-path", gameRoot, "--output-as", "isil", "--output-to", outputDir }
+    };
+
+    private static int CountFiles(string isilDir)
+    {
         try
         {
-            fileCount = IsilFileIndex.Get(resolvedDir).Files.Count;
+            return IsilFileIndex.Get(isilDir).Files.Count;
         }
         catch (Exception)
         {
-            // 파일 수는 보고용이라 세지 못해도 덤프 자체는 성공이다.
+            return 0; // 파일 수는 보고용이라 세지 못해도 덤프 자체는 성공이다.
         }
-
-        return new IsilDumpResult(true, resolvedDir, FileCount: fileCount, Elapsed: sw.Elapsed);
     }
 }

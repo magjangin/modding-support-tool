@@ -41,8 +41,6 @@ internal sealed class MonoIlSummarizer
     private const int MaxStrings = 4;
     private const int MaxFields = 6;
 
-    private static readonly Dictionary<ushort, OperandType> OperandTypes = BuildOperandTable();
-
     // 노이즈가 큰 기본 BCL/컴파일러 호출은 요약에서 뺀다.
     private static readonly HashSet<string> IgnoredCallOwners = new(StringComparer.Ordinal)
     {
@@ -81,45 +79,7 @@ internal sealed class MonoIlSummarizer
             var method = md.GetMethodDefinition((MethodDefinitionHandle)handle);
             if (method.RelativeVirtualAddress == 0) return null;
 
-            BlobReader il;
-            try { il = pe.GetMethodBody(method.RelativeVirtualAddress).GetILReader(); }
-            catch (Exception) { return null; }
-
-            var calls = new UniqueList(MaxCalls);
-            var strings = new UniqueList(MaxStrings);
-            var fields = new UniqueList(MaxFields);
-            int maxSwitchBranches = 0;
-
-            while (il.RemainingBytes > 0)
-            {
-                ushort op = il.ReadByte();
-                if (op == 0xFE)
-                {
-                    if (il.RemainingBytes == 0) break;
-                    op = (ushort)(0xFE00 | il.ReadByte());
-                }
-                if (!OperandTypes.TryGetValue(op, out var operandType)) break;
-
-                int operand = ReadOperand(ref il, operandType);
-                if (operandType == OperandType.InlineSwitch)
-                {
-                    maxSwitchBranches = Math.Max(maxSwitchBranches, operand);
-                }
-                else if (op == OpCodes.Call.Value || op == OpCodes.Callvirt.Value || op == OpCodes.Newobj.Value)
-                {
-                    if (!calls.IsFull && TryResolveCall(md, operand, out string callName)) calls.Add(callName);
-                }
-                else if (op == OpCodes.Ldstr.Value)
-                {
-                    if (!strings.IsFull && TryResolveUserString(md, operand, out string literal)) strings.Add(literal);
-                }
-                else if (op == OpCodes.Ldfld.Value || op == OpCodes.Stfld.Value || op == OpCodes.Ldsfld.Value || op == OpCodes.Stsfld.Value)
-                {
-                    if (!fields.IsFull && TryResolveField(md, operand, out string fieldName)) fields.Add(fieldName);
-                }
-            }
-
-            var summary = new MethodBodySummary(calls.Items, strings.Items, fields.Items, maxSwitchBranches);
+            var summary = SummarizeBody(pe, md, method);
             return summary.IsEmpty ? null : summary;
         }
         catch (Exception)
@@ -128,45 +88,34 @@ internal sealed class MonoIlSummarizer
         }
     }
 
-    /// <summary>처음 나온 순서를 지키며 겹치지 않게, 정한 개수까지만 모은다.</summary>
-    private sealed class UniqueList(int limit)
+    private static MethodBodySummary SummarizeBody(PEReader pe, MetadataReader md, MethodDefinition method)
     {
-        private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
-        public List<string> Items { get; } = new();
-        public bool IsFull => Items.Count >= limit;
+        var calls = new UniqueList(MaxCalls);
+        var strings = new UniqueList(MaxStrings);
+        var fields = new UniqueList(MaxFields);
+        int maxSwitchBranches = 0;
 
-        public void Add(string item)
+        foreach (var (op, operand) in IlInstructions.Read(pe, method))
         {
-            if (_seen.Add(item)) Items.Add(item);
+            if (op == OpCodes.Switch.Value)
+            {
+                maxSwitchBranches = Math.Max(maxSwitchBranches, operand);
+            }
+            else if (op == OpCodes.Call.Value || op == OpCodes.Callvirt.Value || op == OpCodes.Newobj.Value)
+            {
+                if (!calls.IsFull && TryResolveCall(md, operand, out string callName)) calls.Add(callName);
+            }
+            else if (op == OpCodes.Ldstr.Value)
+            {
+                if (!strings.IsFull && TryResolveUserString(md, operand, out string literal)) strings.Add(literal);
+            }
+            else if (op == OpCodes.Ldfld.Value || op == OpCodes.Stfld.Value || op == OpCodes.Ldsfld.Value || op == OpCodes.Stsfld.Value)
+            {
+                if (!fields.IsFull && TryResolveField(md, operand, out string fieldName)) fields.Add(fieldName);
+            }
         }
-    }
 
-    /// <summary>명령 뒤의 인자를 읽고 넘어간다. 토큰·4바이트 값은 그 값을, switch는 갈래 수를, 나머지는 0을 돌려준다.</summary>
-    private static int ReadOperand(ref BlobReader il, OperandType type)
-    {
-        switch (type)
-        {
-            case OperandType.InlineNone:
-                return 0;
-            case OperandType.ShortInlineBrTarget:
-            case OperandType.ShortInlineI:
-            case OperandType.ShortInlineVar:
-                il.ReadByte();
-                return 0;
-            case OperandType.InlineVar:
-                il.ReadUInt16();
-                return 0;
-            case OperandType.InlineI8:
-            case OperandType.InlineR:
-                il.ReadInt64();
-                return 0;
-            case OperandType.InlineSwitch:
-                int count = il.ReadInt32();
-                for (int i = 0; i < count && il.RemainingBytes >= 4; i++) il.ReadInt32();
-                return count;
-            default:
-                return il.ReadInt32();
-        }
+        return new MethodBodySummary(calls.Items, strings.Items, fields.Items, maxSwitchBranches);
     }
 
     private static bool TryResolveCall(MetadataReader md, int token, out string name)
@@ -275,13 +224,4 @@ internal sealed class MonoIlSummarizer
         return tick >= 0 ? name[..tick] : name;
     }
 
-    private static Dictionary<ushort, OperandType> BuildOperandTable()
-    {
-        var table = new Dictionary<ushort, OperandType>();
-        foreach (var field in typeof(OpCodes).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static))
-        {
-            if (field.GetValue(null) is OpCode code) table[(ushort)code.Value] = code.OperandType;
-        }
-        return table;
-    }
 }

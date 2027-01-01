@@ -75,6 +75,7 @@
   - [`ClosureInspector.cs`](../ModdingSupportTool/Core/Reference/ClosureInspector.cs) — Mono(`Managed` IL 요약)와 Il2Cpp DummyDll(Cpp2IL/Il2CppDumper, ISIL 요약)에서 람다·클로저·코루틴의 RVA, ICF 공유 주소, Interop 이름 조회 (`closures` / `inspect_closures`)
   - [`MonoIlSummarizer.cs`](../ModdingSupportTool/Core/Reference/MonoIlSummarizer.cs) — Mono 어셈블리 IL 메타데이터에서 람다·코루틴의 호출·문자열·필드·switch 분기를 한 줄로 요약
   - [`InteropTokenMap.cs`](../ModdingSupportTool/Core/Reference/InteropTokenMap.cs) — Il2CppAssemblies 정적 생성자 IL에서 원래 메서드 토큰 → 실제 Interop 메서드 이름 (로컬 함수의 `Method_…` 개명 대응)
+  - [`IlInstructions.cs`](../ModdingSupportTool/Core/Reference/IlInstructions.cs) — IL 바이트를 명령 단위로 읽는 공용 열거(위 두 파일이 함께 씀)와 중복 없는 목록
   - [`MelonModTemplate.cs`](../ModdingSupportTool/Core/Reference/MelonModTemplate.cs) — MelonLoader 모드 `.csproj` + `Core.cs` 생성
 - `Isil/` (Cpp2IL ISIL 메서드 본문 — `dump-isil` / `isil` / `search-isil`)
   - [`IsilLocator.cs`](../ModdingSupportTool/Core/Isil/IsilLocator.cs) — `Cpp2IL.exe`와 ISIL 덤프 폴더(`IsilDump/IsilDump` 중첩 포함) 찾기
