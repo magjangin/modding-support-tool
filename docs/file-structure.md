@@ -44,7 +44,7 @@
 ## 📁 3. 애플리케이션 (`ModdingSupportTool/`)
 
 ### 루트 파일
-- [`ModdingSupportTool.csproj`](../ModdingSupportTool/ModdingSupportTool.csproj) — `net10.0`, `WinExe`, 버전 1.2.0. Avalonia 12, CommunityToolkit.Mvvm, Microsoft.CodeAnalysis.CSharp. 임베디드 리소스: 덤퍼 코어 소스(`Export/SignatureDumper.cs`), 스킬 파일(`agent/skills/**`).
+- [`ModdingSupportTool.csproj`](../ModdingSupportTool/ModdingSupportTool.csproj) — `net10.0`, `WinExe`, 버전 0.1.13. Avalonia 12, CommunityToolkit.Mvvm, Microsoft.CodeAnalysis.CSharp. 임베디드 리소스: 덤퍼 코어 소스(`Export/SignatureDumper.cs`), 스킬 파일(`agent/skills/**`).
 - [`Program.cs`](../ModdingSupportTool/Program.cs) — 인자 없음 → GUI, `mcp` → MCP 서버(콘솔 미연결), 그 밖 → CLI. 출력이 리디렉션되지 않았을 때만 콘솔에 붙는다.
 - `App.axaml(.cs)`, `ViewLocator.cs`, `app.manifest` — Avalonia 앱 수명 주기, 뷰 매핑, DPI 매니페스트.
 
@@ -94,7 +94,9 @@
 - [`DumpEngineType.cs`](../ModdingSupportTool/Models/DumpEngineType.cs) — `SignatureDumper`, `IlSpyCmd`.
 
 ### 📂 `ViewModels/` · `Views/`
-- [`MainViewModel.cs`](../ModdingSupportTool/ViewModels/MainViewModel.cs) — 디바운스·백그라운드 판별, 로그 묶음 갱신, 프리셋 항목, 덤프·취소·내보내기·에이전트 설치 명령.
+- [`MainViewModel.cs`](../ModdingSupportTool/ViewModels/MainViewModel.cs) — 속성·상태·프리셋·드래그 앤 드롭·디바운스 백그라운드 판별·`Dispose`.
+- [`MainViewModel.Operations.cs`](../ModdingSupportTool/ViewModels/MainViewModel.Operations.cs) — 덤프·ISIL 덤프·취소·내보내기·에이전트 설치/상태·폴더 열기·MCP 명령 복사 명령.
+- [`MainViewModel.Log.cs`](../ModdingSupportTool/ViewModels/MainViewModel.Log.cs) — 비동기 로그 큐(`MaxPendingLogLines=4,000`), `150ms` 스로틀 반영·트림·지우기·복사.
 - [`MainWindow.axaml`](../ModdingSupportTool/Views/MainWindow.axaml) — 헤더/엔진 선택, 입력·프리셋, 출력·옵션, AI 에이전트 연동, 실행 제어, 로그.
 - [`MainWindow.axaml.cs`](../ModdingSupportTool/Views/MainWindow.axaml.cs) — 새 로그가 오면 맨 아래로 스크롤.
   맨 아래를 보고 있을 때만 따라가고, 위로 올려 읽는 중에는 스크롤을 유지한다.
