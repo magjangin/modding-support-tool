@@ -191,7 +191,10 @@ public static partial class HarmonyPatchGenerator
             notes.Add($"ICF 경고: {interopMethod}는 {t.IcfSharingCount}개 메서드와 네이티브 주소를 공유합니다. Prefix/Postfix 안에서 __instance 타입이나 호출 문맥을 반드시 필터링하세요.");
         }
 
-        sb.AppendLine($"    [HarmonyPatch(typeof({interopType}), \"{EscapeString(interopMethod)}\")]");
+        string patchAttr = interopMethod == ".ctor"
+            ? $"[HarmonyPatch(typeof({interopType}), MethodType.Constructor)]"
+            : $"[HarmonyPatch(typeof({interopType}), \"{EscapeString(interopMethod)}\")]";
+        sb.AppendLine($"    {patchAttr}");
         sb.AppendLine($"    internal static class {className}");
         sb.AppendLine("    {");
         RenderClosureHooks(sb, t, kind, interopType, isIl2Cpp: true, notes);

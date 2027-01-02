@@ -85,7 +85,7 @@ public sealed class ReferenceManifest
         Directory.CreateDirectory(outputDirectory);
 
         // 임시 파일에 쓰고 바꿔 넣는다. 쓰는 도중 중단되어도 기존 reference.json이 반쯤 쓰인 채로 남지 않는다.
-        string temp = path + ".tmp";
+        string temp = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
             File.WriteAllText(temp, JsonSerializer.Serialize(manifest, JsonOptions));

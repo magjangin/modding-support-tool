@@ -192,18 +192,23 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         HasOutlineFolder = !string.IsNullOrWhiteSpace(outlineDir) && Directory.Exists(outlineDir);
     }
 
-    // 경로를 입력하는 동안 키 입력마다 폴더를 뒤지지 않도록 잠깐 기다렸다가, UI 스레드 밖에서 판별한다.
-    // 새 입력이 오면 이전 판별은 취소한다.
-    private async Task DetectBackendAsync(string path, bool debounce)
+    private static void ReplaceCts(ref CancellationTokenSource? slot, CancellationTokenSource next)
     {
-        var cts = new CancellationTokenSource();
-        var prev = Interlocked.Exchange(ref _detectCts, cts);
+        var prev = Interlocked.Exchange(ref slot, next);
         if (prev != null)
         {
             // 이전 작업이 아직 토큰을 참조 중일 수 있으므로 여기서는 취소만 하고, 해제는 소유한 finally에 맡긴다.
             try { prev.Cancel(); }
             catch (ObjectDisposedException) { }
         }
+    }
+
+    // 경로를 입력하는 동안 키 입력마다 폴더를 뒤지지 않도록 잠깐 기다렸다가, UI 스레드 밖에서 판별한다.
+    // 새 입력이 오면 이전 판별은 취소한다.
+    private async Task DetectBackendAsync(string path, bool debounce)
+    {
+        var cts = new CancellationTokenSource();
+        ReplaceCts(ref _detectCts, cts);
 
         try
         {
@@ -348,7 +353,7 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         IsBusy = true;
         SetStatus("덤프 작업 진행 중...", StatusKind.Busy);
         var cts = new CancellationTokenSource();
-        Interlocked.Exchange(ref _cts, cts)?.Dispose();
+        ReplaceCts(ref _cts, cts);
         var watch = Stopwatch.StartNew();
 
         AppendLog($"[{DateTime.Now:HH:mm:ss}] 덤프 작업을 시작합니다...");
@@ -411,7 +416,7 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         IsBusy = true;
         SetStatus("ISIL 덤프 진행 중...", StatusKind.Busy);
         var cts = new CancellationTokenSource();
-        Interlocked.Exchange(ref _cts, cts)?.Dispose();
+        ReplaceCts(ref _cts, cts);
 
         AppendLog($"[{DateTime.Now:HH:mm:ss}] Cpp2IL ISIL 덤프를 시작합니다...");
 
@@ -522,7 +527,7 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         IsBusy = true;
         SetStatus("AI 에이전트 연동 설치 중...", StatusKind.Busy);
         var cts = new CancellationTokenSource();
-        Interlocked.Exchange(ref _cts, cts);
+        ReplaceCts(ref _cts, cts);
         try
         {
             // 이 PC에서 감지된 에이전트(Claude Code, Antigravity, Gemini CLI)에 스킬 설치 + MCP 등록

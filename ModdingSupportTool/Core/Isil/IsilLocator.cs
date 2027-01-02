@@ -156,8 +156,9 @@ public static class IsilLocator
 
             // 2. 직접 .txt 파일이 존재하는지 확인
             if (Directory.EnumerateFiles(dir, "*.txt").Any()) return true;
-            // 3. 하위 어셈블리 폴더 내에 .txt가 있는지
-            if (Directory.EnumerateDirectories(dir).Any(sub => Directory.EnumerateFiles(sub, "*.txt").Any())) return true;
+            // 3. 하위 어셈블리 폴더 내에 .txt가 있는지 (asmdef 분리 게임의 네임스페이스 하위 폴더 포함, 깊이 제한)
+            var subEnumOptions = new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 4, IgnoreInaccessible = true };
+            if (Directory.EnumerateDirectories(dir).Any(sub => Directory.EnumerateFiles(sub, "*.txt", subEnumOptions).Any())) return true;
         }
         catch (Exception)
         {

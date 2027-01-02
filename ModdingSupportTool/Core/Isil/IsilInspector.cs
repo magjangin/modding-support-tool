@@ -140,8 +140,17 @@ public static class IsilInspector
         {
             string clean = CleanTypeName(typeFilter);
             string nested = clean.Replace(".", NestedTypeMarker);
-            files = index.Files.Where(f => f.FileName.Contains(clean, StringComparison.OrdinalIgnoreCase) ||
-                                           f.FileName.Contains(nested, StringComparison.OrdinalIgnoreCase));
+            if (clean.Contains('.'))
+            {
+                string sanitized = clean.Replace('<', '_').Replace('>', '_').Replace('|', '_');
+                var candidates = BuildQualifiedFilterCandidates(sanitized);
+                files = index.Files.Where(f => MatchesQualifiedFilter(f, candidates, nested));
+            }
+            else
+            {
+                files = index.Files.Where(f => f.FileName.Contains(clean, StringComparison.OrdinalIgnoreCase) ||
+                                               f.FileName.Contains(nested, StringComparison.OrdinalIgnoreCase));
+            }
         }
 
         // 순서를 지키는 병렬 검색: 예전에는 병렬 스레드가 먼저 끝난 순서대로 limit개를 잘라서 실행할 때마다 결과가 달랐다.
@@ -238,6 +247,36 @@ public static class IsilInspector
         }
 
         return FindTypeFile(IsilFileIndex.Get(isilDir), cleanType)?.Path;
+    }
+
+    private static List<string> BuildQualifiedFilterCandidates(string sanitized)
+    {
+        var sep = Path.DirectorySeparatorChar;
+        string[] parts = sanitized.Split('.');
+        var candidates = new List<string>(parts.Length)
+        {
+            sep + string.Join(sep, parts)
+        };
+        for (int ns = parts.Length - 2; ns > 0; ns--)
+        {
+            candidates.Add(sep + string.Join(sep, parts[..ns]) + sep + string.Join(NestedTypeMarker, parts[ns..]));
+        }
+        return candidates;
+    }
+
+    private static bool MatchesQualifiedFilter(IsilFile file, List<string> candidates, string nested)
+    {
+        if (file.FileName.Contains(nested, StringComparison.OrdinalIgnoreCase)) return true;
+        string relNoExt = Path.DirectorySeparatorChar + (file.RelativePath.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) ? file.RelativePath[..^4] : file.RelativePath);
+        foreach (var candidate in candidates)
+        {
+            if (relNoExt.EndsWith(candidate, StringComparison.OrdinalIgnoreCase) ||
+                relNoExt.Contains(candidate + NestedTypeMarker, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static IsilFile? FindTypeFile(IsilFileIndex index, string cleanType)
