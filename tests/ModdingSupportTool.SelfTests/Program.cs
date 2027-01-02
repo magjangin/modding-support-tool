@@ -43,6 +43,7 @@ internal static class Program
             ReferenceManifestTests(Path.Combine(scratch, "manifest"));
             await DumpServiceTests(Path.Combine(scratch, "dump"));
             EventSignatureTests(Path.Combine(scratch, "events"));
+            ClosurePatchAndConcurrencyTests(Path.Combine(scratch, "closure-ctor"));
         }
         finally
         {
@@ -148,6 +149,10 @@ internal static class Program
             IsilInspector.TrySummarizeMethod(root, "Game.Play.Guide.<>c", "<Move>b__0")?.Calls.SequenceEqual(new[] { "Target.Play" }) == true);
         Check("이름이 비슷한 다른 타입으로 새지 않음",
             IsilInspector.TrySummarizeMethod(root, "Game.Play.Guide.Bar", "Draw")?.Calls.SequenceEqual(new[] { "Target.Draw" }) == true);
+        var filtered = IsilInspector.Search(root, "Target.Draw", "Game.Play.Guide.Bar");
+        Check("네임스페이스 포함 type 필터 검색", !filtered.IsError && filtered.Text.Contains("Target.Draw") && !filtered.Text.Contains("Target.Wrong"), filtered.Text);
+        var filteredOwner = IsilInspector.Search(root, "Target.Play", "Game.Play.Guide");
+        Check("네임스페이스 포함 소유 타입 필터가 중첩 람다까지 검색", !filteredOwner.IsError && filteredOwner.Text.Contains("Target.Play"), filteredOwner.Text);
 
         void WriteType(string directory, string name, string method, string call)
         {
@@ -179,6 +184,12 @@ internal static class Program
         Directory.CreateDirectory(other);
         File.WriteAllText(Path.Combine(other, "Foo.txt"), "x");
         Check("Assembly-CSharp 없는 덤프도 인식", IsilLocator.LooksLikeIsilDirectory(Path.Combine(root, "OtherDump"), out _));
+
+        // 네임스페이스 하위 폴더에만 .txt가 있는 asmdef 덤프도 인식한다.
+        string nestedAsmdef = Path.Combine(root, "NestedDump", "GameCode", "Game", "Core");
+        Directory.CreateDirectory(nestedAsmdef);
+        File.WriteAllText(Path.Combine(nestedAsmdef, "Bar.txt"), "x");
+        Check("네임스페이스 하위 폴더의 asmdef 덤프도 인식", IsilLocator.LooksLikeIsilDirectory(Path.Combine(root, "NestedDump"), out _));
     }
 
     private static void ReferenceIndexTests(string root)
@@ -239,7 +250,7 @@ internal static class Program
         Check("스킬 폴더 루트에 파일이 흩어지지 않음", !File.Exists(Path.Combine(home, ".claude", "skills", "README.md")));
         var claudeJson = JsonNode.Parse(File.ReadAllText(Path.Combine(home, ".claude.json")));
         Check("MCP 항목 병합", claudeJson?["mcpServers"]?[AppPaths.McpServerName]?["args"]?[0]?.GetValue<string>() == "mcp");
-        Check("임시 파일이 남지 않음", !File.Exists(Path.Combine(home, ".claude.json.mst-tmp")));
+        Check("임시 파일이 남지 않음", Directory.GetFiles(home, "*.mst-tmp").Length == 0);
 
         bool removed = await AgentInstaller.UninstallAsync(new AgentInstallOptions
         {
@@ -306,11 +317,13 @@ internal static class Program
         var wrong = await RunMcpAsync(
             """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_reference","arguments":{"query":"a","referenceDir":"C:/x"}}}""",
             """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_reference","arguments":{"query":"a","kind":"classes"}}}""",
-            """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_reference","arguments":{"query":"a","kind":"Type","namespace":null,"reference_dir":"C:/none"}}}""");
+            """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_reference","arguments":{"query":"a","kind":"Type","namespace":null,"reference_dir":"C:/none"}}}""",
+            """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search_reference","arguments":"not-an-object"}}""");
         string Text(int id) => wrong.First(n => n["id"]?.GetValue<int>() == id)["result"]!["content"]![0]!["text"]!.GetValue<string>();
         Check("모르는 인자는 무시하지 않고 알림", Text(1).Contains("referenceDir") && Text(1).Contains("reference_dir"), Text(1));
         Check("고를 수 없는 값은 거절", Text(2).Contains("kind") && Text(2).Contains("member"), Text(2));
         Check("대소문자·null은 그대로 받음", Text(3).Contains("C:/none"), Text(3));
+        Check("객체가 아닌 arguments는 -32602", wrong.First(n => n["id"]?.GetValue<int>() == 4)["error"]?["code"]?.GetValue<int>() == -32602);
 
         Console.WriteLine("[McpServer 배치]");
         var empty = await RunMcpAsync("[]");
@@ -334,7 +347,7 @@ internal static class Program
 
         ReferenceManifest.Record(root, null, UnityBackend.Mono, new ReferenceModule { Name = "Assembly-CSharp", Engine = "ilspycmd", Path = "Assembly-CSharp" });
         Check("modules null 파일에 기록", ReferenceManifest.Load(root)?.Modules.Count == 1);
-        Check("임시 파일이 남지 않음", !File.Exists(path + ".tmp"));
+        Check("임시 파일이 남지 않음", Directory.GetFiles(root, "*.tmp").Length == 0);
 
         File.WriteAllText(path, "{ 깨진 json");
         ReferenceManifest.Record(root, null, UnityBackend.Mono, new ReferenceModule { Name = "Other", Engine = "ilspycmd", Path = "Other" });
@@ -454,5 +467,54 @@ internal static class Program
         });
         Check("double Infinity/NaN은 fallback 반환",
             floatArgs.Int("inf", 9) == 9 && floatArgs.Int("nan", 9) == 9);
+    }
+
+    private static void ClosurePatchAndConcurrencyTests(string dummyDir)
+    {
+        Console.WriteLine("[ClosurePatch & 동시성]");
+        var ctorTarget = new ClosureTargetInfo(
+            IsMono: false,
+            AssemblyName: "Assembly-CSharp",
+            OwnerNamespace: "Game",
+            OwnerDisplayName: "Foo",
+            DeclaringFullName: "Game.Foo",
+            DeclaringDisplayName: "Foo",
+            NestedTypeName: null,
+            OriginalMethodName: ".ctor",
+            ParentMethodName: null,
+            InteropTypeName: "Il2CppGame.Foo",
+            InteropMethodName: ".ctor",
+            MissingInInterop: false,
+            RenamedInInterop: false,
+            ReturnType: "void",
+            Parameters: Array.Empty<(string, string, string)>(),
+            IsStatic: false,
+            IsStateMachine: false,
+            StateMachineKind: null,
+            Rva: "0x1234",
+            IcfSharingCount: 0,
+            IcfPeers: Array.Empty<string>(),
+            CapturedFields: Array.Empty<(string, string, string?)>(),
+            BodySummary: null);
+
+        var ctorPatch = HarmonyPatchGenerator.GenerateForClosure(new[] { ctorTarget }, PatchKind.Postfix);
+        Check("Il2Cpp 클로저 .ctor 패치는 MethodType.Constructor 사용",
+            ctorPatch.Error == null && ctorPatch.Code != null && ctorPatch.Code.Contains("MethodType.Constructor"),
+            ctorPatch.Code ?? ctorPatch.Error);
+
+        Directory.CreateDirectory(dummyDir);
+        string srcDll = typeof(EventSample).Assembly.Location;
+        File.Copy(srcDll, Path.Combine(dummyDir, Path.GetFileName(srcDll)), overwrite: true);
+        string runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
+        foreach (var dep in new[] { "mscorlib.dll", "System.Private.CoreLib.dll", "System.Runtime.dll" })
+        {
+            string depPath = Path.Combine(runtimeDir, dep);
+            if (File.Exists(depPath)) File.Copy(depPath, Path.Combine(dummyDir, dep), overwrite: true);
+        }
+        var tasks = Enumerable.Range(0, 8)
+            .Select(_ => Task.Run(() => ClosureInspector.Use(dummyDir, ci => ci.GetFieldOffsets(nameof(EventSample)))))
+            .ToArray();
+        Task.WaitAll(tasks);
+        Check("ClosureInspector.Use 동시 호출 안전", tasks.All(t => t.IsCompletedSuccessfully));
     }
 }

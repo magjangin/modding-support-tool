@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -78,8 +77,32 @@ public sealed partial class ClosureInspector : IDisposable
 
     private static readonly Regex InvalidIdentifierChars = new(@"[^A-Za-z0-9_]", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
+    private sealed class CacheEntry
+    {
+        public readonly object OpLock = new();
+        public readonly DateTime Stamp;
+        public readonly ClosureInspector Inspector;
+        private int _refCount = 1; // 캐시 자체의 참조 1
+
+        public CacheEntry(DateTime stamp, ClosureInspector inspector)
+        {
+            Stamp = stamp;
+            Inspector = inspector;
+        }
+
+        public void Acquire() => Interlocked.Increment(ref _refCount);
+
+        public void Release()
+        {
+            if (Interlocked.Decrement(ref _refCount) == 0)
+            {
+                Inspector.Dispose();
+            }
+        }
+    }
+
     private static readonly object CacheGate = new();
-    private static readonly ConcurrentDictionary<string, (DateTime Stamp, ClosureInspector Inspector)> Cache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, CacheEntry> Cache = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly MetadataLoadContext _mlc;
     private readonly List<Assembly> _assemblies = new();
@@ -220,29 +243,45 @@ public sealed partial class ClosureInspector : IDisposable
         System.IO.Directory.Exists(dir) && File.Exists(Path.Combine(dir, "mscorlib.dll")) &&
         System.IO.Directory.EnumerateFiles(dir, "*.dll").Skip(1).Any();
 
-    /// <summary>같은 폴더를 연달아 조회할 때(MCP/CLI) 어셈블리와 주소 색인을 다시 만들지 않는다. 멀티 폴더 캐시를 유지한다.</summary>
+    /// <summary>같은 폴더를 연달아 조회할 때(MCP/CLI) 어셈블리와 주소 색인을 다시 만들지 않는다. 멀티 폴더 캐시를 유지하며 동시 호출과 교체 시 해제를 안전하게 직렬화한다.</summary>
     public static T Use<T>(string directory, Func<ClosureInspector, T> action)
     {
         string key = Path.GetFullPath(directory).TrimEnd('\\', '/');
         DateTime stamp = System.IO.Directory.GetLastWriteTimeUtc(key);
 
-        ClosureInspector inspector;
+        CacheEntry entry;
+        CacheEntry? evicted = null;
         lock (CacheGate)
         {
-            if (!Cache.TryGetValue(key, out var entry) || entry.Stamp != stamp)
+            if (!Cache.TryGetValue(key, out var existing) || existing.Stamp != stamp)
             {
-                entry.Inspector?.Dispose();
+                evicted = existing;
                 var created = new ClosureInspector(key, stamp);
-                Cache[key] = (stamp, created);
-                inspector = created;
+                entry = new CacheEntry(stamp, created);
+                Cache[key] = entry;
             }
             else
             {
-                inspector = entry.Inspector;
+                entry = existing;
             }
+            entry.Acquire();
         }
 
-        return action(inspector);
+        // 캐시에서 내려간 이전 인스턴스는 다른 스레드가 다 쓴 뒤에만 Dispose된다.
+        evicted?.Release();
+
+        try
+        {
+            // MetadataLoadContext와 내부 캐시 Dictionary는 스레드 안전하지 않으므로 같은 폴더 조회만 직렬화한다.
+            lock (entry.OpLock)
+            {
+                return action(entry.Inspector);
+            }
+        }
+        finally
+        {
+            entry.Release();
+        }
     }
 
     // ───────────────────────────── 조회 ─────────────────────────────

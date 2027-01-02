@@ -235,7 +235,19 @@ public sealed class McpServer : IDisposable
         string name = TryGetString(parameters["name"]) ?? throw new McpException(-32602, "Invalid params: tools/call의 name은 문자열이어야 합니다.");
         var tool = _tools.FirstOrDefault(t => t.Name == name)
                    ?? throw new McpException(-32602, $"Unknown tool: {name} (사용 가능: {string.Join(", ", _tools.Select(t => t.Name))})");
-        var arguments = parameters["arguments"] as JsonObject ?? new JsonObject();
+        JsonObject arguments;
+        if (parameters["arguments"] is null)
+        {
+            arguments = new JsonObject();
+        }
+        else if (parameters["arguments"] is JsonObject argObj)
+        {
+            arguments = argObj;
+        }
+        else
+        {
+            throw new McpException(-32602, "Invalid params: tools/call의 arguments는 객체여야 합니다.");
+        }
         JsonNode? progressToken = parameters["_meta"]?["progressToken"]?.DeepClone();
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);

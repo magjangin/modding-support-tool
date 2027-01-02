@@ -343,7 +343,7 @@ public static partial class AgentInstaller
         string backup = file + ".mst-backup";
         if (File.Exists(file) && !File.Exists(backup)) File.Copy(file, backup);
 
-        string temp = file + ".mst-tmp";
+        string temp = $"{file}.{Guid.NewGuid():N}.mst-tmp";
         try
         {
             File.WriteAllText(temp, root.ToJsonString(IndentedJson) + Environment.NewLine, new UTF8Encoding(false));
@@ -420,6 +420,7 @@ public static partial class AgentInstaller
         catch (OperationCanceledException)
         {
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { /* 이미 종료됨 */ }
+            await Task.Run(() => { try { process.WaitForExit(3000); } catch { } });
             // 취소된 읽기 태스크가 미관찰 예외로 남지 않게 완료만 관찰한다.
             _ = stdout.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
             _ = stderr.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);

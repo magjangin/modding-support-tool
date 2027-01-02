@@ -41,6 +41,9 @@
   - 병렬로 모은 순서를 그대로 내보냈다 → 파일 경로로 정렬하고 `Assembly-CSharp`을 먼저 둔다(`ClosureInspector.AddressIndex.cs`).
 - **네임스페이스가 있는 람다·코루틴의 ISIL을 못 찾던 것 (v0.1.12)**:
   - Cpp2IL은 `Game/Play/Guide_NestedType___c.txt`처럼 네임스페이스는 폴더로, 중첩은 `_NestedType_`으로 적는데 모든 점을 `_NestedType_`으로 바꿔 찾았다. `closures`의 ISIL 요약이 네임스페이스 없는 타입에서만 나왔고, `isil Ns.Outer.Bar`는 이름 끝이 같은 `Scrollbar`를 보여 줬다 → 네임스페이스가 끝날 수 있는 자리마다 폴더와 파일 이름을 함께 맞춰 본다(`FindNamespacedNestedTypeFile`).
+- **`ClosureInspector.Use` 동시 호출 및 캐시 교체 시 조기 `Dispose` (v0.1.13)**:
+  - 병렬 MCP 요청(`Task.Run`)이 같은 게임 폴더로 들어올 때 `MetadataLoadContext`·내부 `Dictionary`가 비동기 충돌하거나, 폴더 타임스탬프 변경 시 다른 스레드가 쓰는 인스턴스를 즉시 `Dispose()`할 수 있었다 → 참조 카운팅 `CacheEntry`와 폴더별 `OpLock`으로 직렬화·지연 해제.
+  - 같은 버전에서 `McpServer` 비객체 `arguments` `-32602` 거절, `HarmonyPatchGenerator` Il2Cpp 클로저 `.ctor`의 `MethodType.Constructor` 표기, `IsilLocator`의 `asmdef` 네임스페이스 하위 `.txt` 깊이 제한 탐색, `IsilInspector.Search` 네임스페이스 포함 `type_filter`, `AgentInstaller.RunProcessAsync` 종료 후 `WaitForExit(3000)`·고유 임시 파일명, `MainViewModel` `ReplaceCts` 취소 전용 교체 및 `MainViewModel`/`.Operations`/`.Log` 분할을 반영했다.
 
 ## 2. 기능·배포 개선 사항
 
